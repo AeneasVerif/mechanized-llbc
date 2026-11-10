@@ -1,6 +1,5 @@
 (** * Mechanized_LLBC.lang : Syntax of LLBC and general definitions. *)
 Require Import base.
-Require Import PathToSubtree.
 From Stdlib Require Import PArith.
 From stdpp Require Import pmap gmap.
 

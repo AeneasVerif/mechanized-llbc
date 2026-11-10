@@ -3,13 +3,13 @@ From Stdlib Require Import List.
 From Stdlib Require Import PeanoNat.
 Require Import RelationClasses.
 From rustc Require Import OptionMonad.
-Require Import base.
+Require Import base lang.
 From Stdlib Require Import Arith.
 From Stdlib Require Import ZArith.
 From Stdlib Require Import Lia.
 Import ListNotations.
 
-From stdpp Require Import pmap gmap.
+From stdpp Require Import gmap.
 
 Local Open Scope option_monad_scope.
 
@@ -17,6 +17,7 @@ Local Open Scope option_monad_scope.
     between paths.
     As a rewriting database, "spath" is used to reduce computations on paths, values and states, and
     to put them in normal form. *)
+(** TODO: rename database. *)
 Create HintDb spath.
 
 (** This is a hint database used to reduce weight computations. *)
@@ -38,26 +39,6 @@ Coercion Z.of_nat : nat >-> Z.
  *)
 Definition vpath := list nat.
 
-(** A spath ("state path") is used to uniquely represent nodes in a state. It is a pair [(i, q)]. The
-    positive [i] identifies a value in the state, and the vpath [q] identifies the node in this value.
- *)
-Definition spath : Type  := positive * vpath.
-
-(** The concatenation of a spath and a vpath. *)
-Definition app_spath_vpath (p : spath) (q : vpath) := (fst p, snd p ++ q).
-(* TODO: place the notation in a scope? *)
-Notation "p +++ q" := (app_spath_vpath p q) (right associativity, at level 60).
-
-Lemma spath_var_app_vpath :
-  forall p, p = (p.1, []) +++ p.2.
-Proof. intros (?, ?). reflexivity. Qed.
-
-Lemma app_spath_vpath_nil_r (p : spath) : p +++ nil = p.
-Proof. apply injective_projections; reflexivity || apply app_nil_r. Qed.
-
-Lemma app_spath_vpath_assoc (p : spath) q r : p +++ q ++ r = (p +++ q) +++ r.
-Proof. unfold app_spath_vpath. rewrite app_assoc. reflexivity. Qed.
-
 (** The large and strict prefix relations between two paths. *)
 Definition vprefix (p q : vpath) := exists r, p ++ r = q.
 Definition vstrict_prefix (p q : vpath) := exists i r, p ++ i :: r = q.
@@ -74,85 +55,41 @@ Global Instance vdisj_symmetric : Symmetric vdisj.
 Proof. intros ? ? (v & p & q & i & j & ? & ? & ?). exists v, q, p, j, i. auto. Qed.
 
 (** Showing that every two paths are comparable. *)
-Variant vComparable (p q : vpath) : Prop :=
+Variant vComparable (p q : vpath) : Type :=
 | vCompEq (H : p = q)
-| vCompStrictPrefixLeft (H : vstrict_prefix p q)
-| vCompStrictPrefixRight (H : vstrict_prefix q p)
+| vCompStrictPrefixLeft i r (H : p ++ i :: r = q)
+| vCompStrictPrefixRight i r (H : q ++ i :: r = p)
 | vCompDisj (H : vdisj p q).
 
 Lemma comparable_cons p q i (H : vComparable p q) : vComparable (i :: p) (i :: q).
 Proof.
-  destruct H as [ <- | (j & r & <-) | (j & r & <-) | (r & ? & ? & ? & ? & ? & -> & ->)].
+  destruct H as [<- | r ? <- | r ? <- | H].
   - apply vCompEq. reflexivity.
-  - apply vCompStrictPrefixLeft. exists j, r. reflexivity.
-  - apply vCompStrictPrefixRight. exists j, r. reflexivity.
-  - apply vCompDisj. exists (i :: r). repeat eexists. assumption.
+  - eapply vCompStrictPrefixLeft. reflexivity.
+  - eapply vCompStrictPrefixRight. reflexivity.
+  - apply vCompDisj. destruct H as (r & ? & ? & ? & ? & ? & -> & ->).
+    exists (i :: r). repeat eexists. assumption.
 Qed.
 
 Lemma comparable_vpaths p : forall q, vComparable p q.
 Proof.
   induction p as [ | i p' IH]; intro q; destruct q as [ | j q'].
   - apply vCompEq. reflexivity.
-  - apply vCompStrictPrefixLeft. exists j, q'. reflexivity.
-  - apply vCompStrictPrefixRight. exists i, p'. reflexivity.
+  - eapply vCompStrictPrefixLeft. reflexivity.
+  - eapply vCompStrictPrefixRight. reflexivity.
   - destruct (Nat.eq_dec i j) as [<- | diff].
     + apply comparable_cons, IH.
     + apply vCompDisj. exists nil. repeat eexists. assumption.
 Qed.
 
-(** Prefixness and disjointness for spaths: *)
-Definition prefix (p q : spath) := exists r, p +++ r = q.
-
-Definition strict_prefix (p q : spath) := exists i r, p +++ (i :: r) = q.
+Lemma app_same_nil {B : Type} (x y : list B) (H : x ++ y = x) : y = nil.
+Proof. eapply app_inv_head. rewrite H, app_nil_r. reflexivity. Qed.
 
 Lemma vstrict_prefix_is_vprefix p q : vstrict_prefix p q -> vprefix p q.
 Proof. intros (? & ? & ?). eexists. eassumption. Qed.
 
-Lemma strict_prefix_is_prefix (p q : spath) : strict_prefix p q -> prefix p q.
-Proof. intros (? & ? & ?). eexists. eassumption. Qed.
-
-Definition disj (p q : spath) :=
-(fst p <> fst q) \/ (fst p = fst q /\ vdisj (snd p) (snd q)).
-
-Global Instance symmetric_disj : Symmetric disj.
-Proof.
-intros p q [? | [? ?]].
-+ left. auto.
-+ right. split; symmetry; assumption.
-Qed.
-
-Variant Comparable (p q : spath) : Prop :=
-| CompEq (H : p = q)
-| CompStrictPrefixLeft (H : strict_prefix p q)
-| CompStrictPrefixRight (H : strict_prefix q p)
-| CompDisj (H : disj p q)
-.
-
-Lemma comparable_spaths p q : Comparable p q.
-Proof.
-rewrite (surjective_pairing p), (surjective_pairing q).
-destruct (decide (fst p = fst q)) as [<- | ].
-- destruct (comparable_vpaths (snd p) (snd q)) as [ <- | (i & r & <-) | (i & r & <-) | ].
-  + apply CompEq. reflexivity.
-  + apply CompStrictPrefixLeft. exists i, r. unfold app_spath_vpath. cbn. reflexivity.
-  + apply CompStrictPrefixRight. exists i, r. unfold app_spath_vpath. cbn. reflexivity.
-  + apply CompDisj. right. auto.
-- apply CompDisj. left. cbn. assumption.
-Qed.
-
-Lemma app_same_nil {B : Type} (x y : list B) (H : x ++ y = x) : y = nil.
-Proof. eapply app_inv_head. rewrite H, app_nil_r. reflexivity. Qed.
-
-Lemma prefix_antisym p q (H : prefix p q) (G : prefix q p) : p = q.
-Proof.
-  destruct H as [r <-]. destruct G as [r' G]. unfold app_spath_vpath in G.
-  apply (f_equal snd) in G; cbn in G. rewrite <-app_assoc in G.
-  apply app_same_nil, app_eq_nil in G. destruct G as [-> _].
-  rewrite app_spath_vpath_nil_r. reflexivity.
-Qed.
-
 Lemma vstrict_prefix_irrefl p : ~vstrict_prefix p p.
-Proof. intros (? & ? & ?).  apply app_same_nil in H. discriminate. Qed.
+Proof. intros (? & ? & ?). apply app_same_nil in H. discriminate. Qed.
 
 Lemma vdisj_irrefl p : ~vdisj p p.
 Proof.
@@ -160,65 +97,11 @@ Proof.
   congruence.
 Qed.
 
-Lemma strict_prefix_irrefl p : ~strict_prefix p p.
-Proof.
-  intros (? & ? & ?). apply (f_equal snd) in H. unfold app_spath_vpath in H.
-  apply app_same_nil in H. discriminate.
-Qed.
-
-Corollary not_prefix_left_strict_prefix_right p q : strict_prefix q p -> ~ prefix p q.
-Proof.
-  intros ? ?. destruct (prefix_antisym p q).
-  - assumption.
-  - apply strict_prefix_is_prefix. assumption.
-  - apply (strict_prefix_irrefl p). assumption.
-Qed.
-
-Lemma not_prefix_var_equal_or_not_vprefix :
-  forall p q,
-    ~ prefix p q -> p.1 <> q.1 \/ p.1 = q.1 /\ ~ vprefix p.2 q.2.
-Proof.
-  intros p q Hpref.
-  destruct (Positive_as_DT.eqb_spec p.1 q.1).
-  - right ; split ; auto. intros (r & H).
-    assert (prefix p q).
-    {
-      exists r. unfold "+++". rewrite e, H. by rewrite surjective_pairing with (p := q).
-    }
-    contradiction.
-  - left ; auto.
-Qed.
-
-Lemma not_vprefix_left_vstrict_prefix_right p q : vstrict_prefix q p -> ~vprefix p q.
-Proof.
-  intros (? & ? & H) (q' & G). rewrite <-(app_nil_r p), <-G, <-app_assoc in H.
-  apply app_inv_head in H. destruct q'; discriminate.
-Qed.
-
-Lemma not_prefix_implies_not_strict_prefix p q : ~prefix p q -> ~strict_prefix p q.
-Proof. intros ? ?%strict_prefix_is_prefix. auto. Qed.
-
 Global Instance : Reflexive vprefix.
 Proof. intro p. exists nil. apply app_nil_r. Qed.
 
 Global Instance vprefix_trans : Transitive vprefix.
 Proof. intros ? ? ? (? & <-) (? & <-). rewrite<- app_assoc. eexists. reflexivity. Qed.
-
-Global Instance prefix_trans : Transitive prefix.
-Proof.
-  intros ? ? ? (? & <-) (? & <-). rewrite<- app_spath_vpath_assoc. eexists. reflexivity.
-Qed.
-
-Global Instance strict_prefix_trans : Transitive strict_prefix.
-Proof.
-  intros ? ? ? (? & ? & <-) (? & ? & <-). rewrite<- app_spath_vpath_assoc.
-  eexists _, _. reflexivity.
-Qed.
-
-Global Instance reflexive_prefix : Reflexive prefix.
-Proof. intro p. exists nil. apply app_spath_vpath_nil_r. Qed.
-
-Local Hint Unfold app_spath_vpath : core.
 
 Lemma not_vprefix_vdisj p q : vdisj p q -> ~vprefix p q.
 Proof.
@@ -231,19 +114,6 @@ Proof.
   intros (r' & p' & q' & i & j & diff & H & G) (r & n & <-). rewrite H, <-app_assoc in G.
   apply app_inv_head_iff in G. injection G. auto.
 Qed.
-
-Lemma not_prefix_disj p q : disj p q -> ~prefix p q.
-Proof.
-  intros [ | (? & ?)] (? & <-).
-  - auto.
-  - eapply (not_vprefix_vdisj (snd p) (snd _)); [eassumption | ]. eexists. reflexivity.
-Qed.
-
-Lemma not_disj_strict_prefix p q : disj p q -> ~strict_prefix p q.
-Proof. intros ? ?%strict_prefix_is_prefix. eapply not_prefix_disj; eassumption. Qed.
-
-Corollary not_disj_strict_prefix' p q : disj q p -> ~strict_prefix p q.
-Proof. intros H. symmetry in H. apply not_disj_strict_prefix. exact H. Qed.
 
 Lemma vdisj_common_prefix p q r : vdisj (p ++ q) (p ++ r) <-> vdisj q r.
 Proof.
@@ -261,7 +131,238 @@ Proof.
     exists (p ++ p'), q', r', i, j. rewrite<- !app_assoc. auto.
 Qed.
 
-Corollary disj_common_prefix p q r : disj (p +++ q) (p +++ r) <-> vdisj q r.
+Lemma not_vprefix_implies_not_vstrict_prefix p q : ~vprefix p q -> ~vstrict_prefix p q.
+Proof. intros ? ?%vstrict_prefix_is_vprefix. auto. Qed.
+
+Lemma vprefix_and_neq_implies_vstrict_prefix p q : vprefix p q -> p <> q -> vstrict_prefix p q.
+Proof.
+  intros ([ | ] & <-) H.
+  - rewrite app_nil_r in H. easy.
+  - eexists _, _. reflexivity.
+Qed.
+
+Lemma decidable_vpath_eq (p q : vpath) : p = q \/ p <> q.
+Proof.
+  destruct (comparable_vpaths p q) as [ | | | ].
+  - left. assumption.
+  - right. subst. symmetry. intros ?%app_same_nil. discriminate.
+  - right. subst. intros ?%app_same_nil. discriminate.
+  - right. intros <-. eapply vdisj_irrefl. eassumption.
+Qed.
+
+Lemma not_vprefix_left_vstrict_prefix_right p q : vstrict_prefix q p -> ~vprefix p q.
+Proof.
+  intros (? & ? & H) (q' & G). rewrite <-(app_nil_r p), <-G, <-app_assoc in H.
+  apply app_inv_head in H. destruct q'; discriminate.
+Qed.
+
+Lemma decidable_vprefix p q : vprefix p q \/ ~vprefix p q.
+Proof.
+  destruct (comparable_vpaths p q) as [<- | | | ].
+  - left. reflexivity.
+  - left. subst. eexists. reflexivity.
+  - right. subst. apply not_vprefix_left_vstrict_prefix_right. eexists _, _. reflexivity.
+  - right. apply not_vprefix_vdisj. assumption.
+Qed.
+
+Lemma vstrict_prefix_app_last p q i : vstrict_prefix p (q ++ [i]) <-> vprefix p q.
+Proof.
+  split.
+  {
+    intros (j & r & ?).
+    destruct exists_last with (l := j :: r) as (r' & j' & G).
+    { symmetry. apply nil_cons. }
+    rewrite G in H. apply f_equal with (f := @removelast _) in H.
+    rewrite app_assoc in H. rewrite !removelast_last in H. exists r'. exact H.
+  }
+  {
+    intros (r & ?). rewrite <- H, <- !app_assoc.
+    destruct (r ++ [i]) eqn:E.
+    * apply app_nil in E as [E1 E2]. congruence.
+    * by exists n, l.
+  }
+Qed.
+
+Lemma not_vprefix_app p q i :
+  ~vprefix p (q ++ [i]) -> ~ vprefix p q.
+Proof.
+  intros H G. by eapply vstrict_prefix_app_last, vstrict_prefix_is_vprefix in G.
+Qed.
+
+Definition anon := positive.
+Definition box_loc_id := positive.
+
+(** An accessor uniquely describes value container in a state. *)
+Variant Acc :=
+  | Acc_var (x : var)
+  | Acc_anon (a : anon)
+  (** Accessor for abstraction elements in symbolic states, with [i] the index of a region
+     abstraction, and [j] the index of an element in the region. *)
+  | Acc_abstraction (i j : positive)
+  (** Accessors for box locations in HLPL and HLPL+ (when we add boxes). *)
+  | Acc_box_loc (l : box_loc_id)
+.
+
+Global Instance EqDecision_Acc : EqDecision Acc.
+Proof. unfold EqDecision, Decision. repeat decide equality. Defined.
+
+Program Global Instance Countable_Acc : Countable Acc := {
+  encode acc := match acc with
+                | Acc_var x => xO (xO x)
+                | Acc_anon a => xO (xI a)
+                | Acc_abstraction i j => xI (xO (encode (i, j)))
+                | Acc_box_loc l => xI (xI l)
+                end;
+  decode p := match p with
+              | xO (xO x) => Some (Acc_var x)
+              | xO (xI a) => Some (Acc_anon a)
+              | xI (xO q) => fmap (fun ij => Acc_abstraction (fst ij) (snd ij)) (decode q)
+              | xI (xI l) => Some (Acc_box_loc l)
+              | _ => None
+              end;
+}.
+Next Obligation. repeat split; discriminate. Qed.
+Next Obligation. repeat split; discriminate. Qed.
+Next Obligation. repeat split; discriminate. Qed.
+Next Obligation.
+  intros [ | | | ].
+  - reflexivity.
+  - reflexivity.
+  - cbn. rewrite decode_encode. reflexivity.
+  - reflexivity.
+Qed.
+
+Instance Injection_Acc_var : Inj eq eq Acc_var. Proof. intros ? ? [=]. assumption. Qed.
+Instance Injection_Acc_anon : Inj eq eq Acc_anon. Proof. intros ? ? [=]. assumption. Qed.
+Definition pair_to_abstraction ij := Acc_abstraction (fst ij) (snd ij).
+Instance Injection_pair_to_abstraction : Inj eq eq pair_to_abstraction.
+Proof. intros (? & ?) (? & ?) [=]. congruence. Qed.
+
+(** A spath ("state path") is used to uniquely represent nodes in a state. It is a pair [(i, q)]. The
+    positive [i] identifies a value in the state, and the vpath [q] identifies the node in this value.
+ *)
+Definition spath : Type  := Acc * vpath.
+
+(** The concatenation of a spath and a vpath. *)
+Definition app_spath_vpath (p : spath) (q : vpath) := (fst p, snd p ++ q).
+Notation "p +++ q" := (app_spath_vpath p q) (right associativity, at level 60).
+
+Lemma spath_var_app_vpath : forall p, p = (p.1, []) +++ p.2.
+Proof. intros (?, ?). reflexivity. Qed.
+
+Lemma app_spath_vpath_nil_r (p : spath) : p +++ nil = p.
+Proof. apply injective_projections; reflexivity || apply app_nil_r. Qed.
+
+Lemma app_spath_vpath_assoc (p : spath) q r : p +++ q ++ r = (p +++ q) +++ r.
+Proof. unfold app_spath_vpath. rewrite app_assoc. reflexivity. Qed.
+
+Lemma snd_app (v : spath) w : snd (v +++ w) = (snd v) ++ w. Proof. reflexivity. Qed.
+
+(** Prefixness and disjointness for spaths: *)
+Definition prefix (p q : spath) := exists r, p +++ r = q.
+
+Definition strict_prefix (p q : spath) := exists i r, p +++ (i :: r) = q.
+
+Lemma strict_prefix_is_prefix (p q : spath) : strict_prefix p q -> prefix p q.
+Proof. intros (? & ? & ?). eexists. eassumption. Qed.
+
+Definition disj (p q : spath) :=
+(fst p <> fst q) \/ (fst p = fst q /\ vdisj (snd p) (snd q)).
+
+Global Instance symmetric_disj : Symmetric disj.
+Proof.
+  intros ? ? [? | [? ?]].
+    + left. auto.
+    + right. split; symmetry; assumption.
+Qed.
+
+Variant Comparable (p q : spath) : Type :=
+| CompEq (H : p = q)
+| CompStrictPrefixLeft i r (H : p +++ i :: r = q)
+| CompStrictPrefixRight i r (H : q +++ i :: r = p)
+| CompDisj (H : disj p q)
+.
+
+Lemma comparable_spaths p q : Comparable p q.
+Proof.
+  rewrite (surjective_pairing p), (surjective_pairing q).
+  destruct (decide (fst p = fst q)) as [<- | ].
+  - destruct (comparable_vpaths (snd p) (snd q)) as [ <- | i r <- | i r <- | ].
+    + apply CompEq. reflexivity.
+    + eapply CompStrictPrefixLeft. reflexivity.
+    + eapply CompStrictPrefixRight. reflexivity.
+    + apply CompDisj. right. auto.
+  - apply CompDisj. left. cbn. assumption.
+Qed.
+
+Lemma prefix_antisym p q (H : prefix p q) (G : prefix q p) : p = q.
+Proof.
+  destruct H as [r <-]. destruct G as [r' G]. unfold app_spath_vpath in G.
+  apply (f_equal snd) in G; cbn in G. rewrite <-app_assoc in G.
+  apply app_same_nil, app_eq_nil in G. destruct G as [-> _].
+  rewrite app_spath_vpath_nil_r. reflexivity.
+Qed.
+
+Lemma strict_prefix_irrefl p : ~strict_prefix p p.
+Proof.
+  intros (? & ? & ?). apply (f_equal snd) in H. unfold app_spath_vpath in H.
+  apply app_same_nil in H. discriminate.
+Qed.
+
+Lemma not_prefix_left_strict_prefix_right p q : strict_prefix q p -> ~ prefix p q.
+Proof.
+  intros ? ?. destruct (prefix_antisym p q).
+  - assumption.
+  - apply strict_prefix_is_prefix. assumption.
+  - apply (strict_prefix_irrefl p). assumption.
+Qed.
+
+Lemma not_prefix_var_equal_or_not_vprefix p q :
+  ~ prefix p q -> p.1 <> q.1 \/ p.1 = q.1 /\ ~ vprefix p.2 q.2.
+Proof.
+  intros Hpref. destruct (decide (fst p = fst q)).
+  - right ; split ; auto. intros (r & H).
+    assert (prefix p q).
+    {
+      exists r. unfold "+++". rewrite e, H. by rewrite surjective_pairing with (p := q).
+    }
+    contradiction.
+  - left ; auto.
+Qed.
+
+Lemma not_prefix_implies_not_strict_prefix p q : ~prefix p q -> ~strict_prefix p q.
+Proof. intros ? ?%strict_prefix_is_prefix. auto. Qed.
+
+Global Instance prefix_trans : Transitive prefix.
+Proof.
+  intros ? ? ? (? & <-) (? & <-). rewrite<- app_spath_vpath_assoc. eexists. reflexivity.
+Qed.
+
+Global Instance strict_prefix_trans : Transitive strict_prefix.
+Proof.
+  intros ? ? ? (? & ? & <-) (? & ? & <-). rewrite<- app_spath_vpath_assoc.
+  eexists _, _. reflexivity.
+Qed.
+
+Global Instance reflexive_prefix : Reflexive prefix.
+Proof. intro p. exists nil. apply app_spath_vpath_nil_r. Qed.
+
+Local Hint Unfold app_spath_vpath : core.
+
+Lemma not_prefix_disj p q : disj p q -> ~prefix p q.
+Proof.
+  intros [ | (? & ?)] (? & <-).
+  - auto.
+  - eapply (not_vprefix_vdisj (snd p) (snd _)); [eassumption | ]. eexists. reflexivity.
+Qed.
+
+Lemma not_disj_strict_prefix p q : disj p q -> ~strict_prefix p q.
+Proof. intros ? ?%strict_prefix_is_prefix. eapply not_prefix_disj; eassumption. Qed.
+
+Corollary not_disj_strict_prefix' p q : disj q p -> ~strict_prefix p q.
+Proof. intros H. symmetry in H. apply not_disj_strict_prefix. exact H. Qed.
+
+Lemma disj_common_prefix p q r : disj (p +++ q) (p +++ r) <-> vdisj q r.
 Proof.
   split.
   - intros [H | (_ & H) ].
@@ -286,9 +387,6 @@ Proof. left. assumption. Qed.
 
 Lemma disj_diff_fst' a p q : fst p <> a -> disj (a, q) p.
 Proof. left. symmetry. assumption. Qed.
-
-Lemma not_vprefix_implies_not_vstrict_prefix p q : ~vprefix p q -> ~vstrict_prefix p q.
-Proof. intros ? ?%vstrict_prefix_is_vprefix. auto. Qed.
 
 Lemma not_prefix_implies_neq p q : ~prefix p q -> p <> q.
 Proof. intros H <-. apply H. reflexivity. Qed.
@@ -317,13 +415,6 @@ Qed.
 Lemma prefix_trans' p q r : prefix (p +++ q) r -> prefix p r.
 Proof. transitivity (p +++ q); [ | assumption]. exists q. reflexivity. Qed.
 
-Lemma vprefix_and_neq_implies_vstrict_prefix p q : vprefix p q -> p <> q -> vstrict_prefix p q.
-Proof.
-  intros ([ | ] & <-) H.
-  - rewrite app_nil_r in H. easy.
-  - eexists _, _. reflexivity.
-Qed.
-
 Lemma prefix_and_neq_implies_strict_prefix p q : prefix p q -> p <> q -> strict_prefix p q.
 Proof.
   intros ([ | ] & <-) H.
@@ -334,17 +425,8 @@ Qed.
 Lemma not_prefix_left_strict_prefix_right' p q : prefix p q -> ~strict_prefix q p.
 Proof. intros ? ?. eapply not_prefix_left_strict_prefix_right; eassumption. Qed.
 
-Corollary disj_if_right_disj_prefix p q r : disj p q -> disj (p +++ r) q.
+Lemma disj_if_right_disj_prefix p q r : disj p q -> disj (p +++ r) q.
 Proof. intro. symmetry. apply disj_if_left_disj_prefix. symmetry. assumption. Qed.
-
-Lemma decidable_vpath_eq (p q : vpath) : p = q \/ p <> q.
-Proof.
-  destruct (comparable_vpaths p q) as [ | | | ].
-  - left. assumption.
-  - right. intros <-. eapply vstrict_prefix_irrefl. eassumption.
-  - right. intros <-. eapply vstrict_prefix_irrefl. eassumption.
-  - right. intros <-. eapply vdisj_irrefl. eassumption.
-Qed.
 
 Lemma decidable_spath_eq (p q : spath) : p = q \/ p <> q.
 Proof.
@@ -352,22 +434,20 @@ Proof.
   destruct (decide (i = j)); destruct (decidable_vpath_eq p' q'); intuition congruence.
 Qed.
 
-Lemma decidable_vprefix p q : vprefix p q \/ ~vprefix p q.
+Lemma decidable_prefix' (p q : spath) : {r & p +++ r = q} + {~prefix p q}.
 Proof.
-  destruct (comparable_vpaths p q) as [<- | | | ].
-  - left. reflexivity.
-  - left. apply vstrict_prefix_is_vprefix. assumption.
-  - right. apply not_vprefix_left_vstrict_prefix_right. assumption.
-  - right. apply not_vprefix_vdisj. assumption.
+  destruct (comparable_spaths p q) as [<- | | | ].
+  - left. exists []. apply app_spath_vpath_nil_r.
+  - left. eexists. eassumption.
+  - right. apply not_prefix_left_strict_prefix_right. subst. eexists _, _. reflexivity.
+  - right. apply not_prefix_disj. assumption.
 Qed.
 
 Lemma decidable_prefix p q : prefix p q \/ ~prefix p q.
 Proof.
-  destruct (comparable_spaths p q) as [<- | | | ].
-  - left. reflexivity.
-  - left. apply strict_prefix_is_prefix. assumption.
-  - right. apply not_prefix_left_strict_prefix_right. assumption.
-  - right. apply not_prefix_disj. assumption.
+  destruct (decidable_prefix' p q) as [(r & ?) | ].
+  - left. exists r. assumption.
+  - right. assumption.
 Qed.
 
 Lemma prefix_if_equal_or_strict_prefix (p q : spath) : prefix p q -> p = q \/ strict_prefix p q.
@@ -381,32 +461,20 @@ Lemma prove_not_prefix (p q : spath) : p <> q -> ~strict_prefix p q -> ~prefix p
 Proof. intros ? ? [ | ]%prefix_if_equal_or_strict_prefix; auto. Qed.
 
 Lemma prove_disj (p q : spath) : p <> q -> ~strict_prefix p q -> ~strict_prefix q p -> disj p q.
-Proof. destruct (comparable_spaths p q); easy. Qed.
+Proof.
+  destruct (comparable_spaths p q) as [ | ? ? ? | ? ? ? | ].
+  - easy.
+  - intros _ G _. exfalso. apply G. subst. eexists _, _. reflexivity.
+  - intros _ _ G. exfalso. apply G. subst. eexists _, _. reflexivity.
+  - easy.
+Qed.
 
 Lemma prove_disj' (p q : spath) : ~strict_prefix q p -> ~prefix p q -> disj p q.
 Proof.
   intros. apply prove_disj; auto using not_prefix_implies_not_strict_prefix, not_prefix_implies_neq.
 Qed.
 
-Lemma vstrict_prefix_app_last p q i : vstrict_prefix p (q ++ [i]) <-> vprefix p q.
-Proof.
-  split.
-  {
-    intros (j & r & ?).
-    destruct exists_last with (l := j :: r) as (r' & j' & G).
-    { symmetry. apply nil_cons. }
-    rewrite G in H. apply f_equal with (f := @removelast _) in H.
-    rewrite app_assoc in H. rewrite !removelast_last in H. exists r'. exact H.
-  }
-  {
-    intros (r & ?). rewrite <- H, <- !app_assoc.
-    destruct (r ++ [i]) eqn:E.
-    * apply app_nil in E as [E1 E2]. congruence.
-    * by exists n, l.
-  }
-Qed.
-
-Corollary strict_prefix_app_last p q i : strict_prefix p (q +++ [i]) <-> prefix p q.
+Lemma strict_prefix_app_last p q i : strict_prefix p (q +++ [i]) <-> prefix p q.
 Proof.
   split.
   - intros (j & r & H). inversion H.
@@ -442,17 +510,41 @@ Qed.
 Lemma app_spath_vpath_inv_head p q r : p +++ q = p +++ r -> q = r.
 Proof. intros H%(f_equal snd). eapply app_inv_head. exact H. Qed.
 
-Lemma not_prefix_app p q i :
-  ~prefix p (q +++ [i]) -> ~ prefix p q.
+Lemma not_prefix_app p q i : ~prefix p (q +++ [i]) -> ~ prefix p q.
 Proof.
   intros H G. eapply strict_prefix_app_last, strict_prefix_is_prefix in G. eauto.
 Qed.
 
-Lemma not_vprefix_app p q i :
-  ~vprefix p (q ++ [i]) -> ~ vprefix p q.
+Lemma diff_first_app_spath_vpath p q x : fst p <> x -> fst (p +++ q) <> x. Proof. easy. Qed.
+
+Lemma decidable_prefix_is_prefix p r :
+    exists equ, decidable_prefix' p (p +++ r) = inleft (existT r equ).
 Proof.
-  intros H G. by eapply vstrict_prefix_app_last, vstrict_prefix_is_vprefix in G.
+  destruct (decidable_prefix' p (p +++ r)) as [ (r' & equ) | npref ].
+  - pose proof equ as equ'.
+    apply app_spath_vpath_inv_head in equ'; subst.
+    repeat apply f_equal. by exists equ.
+  - by assert (prefix p (p +++ r)) by (exists r ; auto).
 Qed.
+
+Lemma decidable_prefix_is_not_prefix p r :
+    ~ prefix p r -> exists npref, decidable_prefix' p r = inright npref.
+Proof.
+  intros npref. destruct (decidable_prefix' p r) as [ (r' & equ) | npref' ].
+  - by assert (prefix p r) by (exists r'; auto).
+  - by exists npref'.
+Qed.
+
+Definition removelast (p : spath) := (p.1, List.removelast p.2).
+
+Lemma removelast_app :
+  forall p q, q <> [] -> removelast (p +++ q) = p +++ List.removelast q.
+Proof.
+  intros * neq. unfold removelast. simpl. rewrite List.removelast_app ; auto.
+Qed.
+
+(* TODO: place the notation in a scope? *)
+Notation "p +++ q" := (app_spath_vpath p q) (right associativity, at level 60).
 
 (** Automatic resolution of comparisons between path. *)
 Hint Resolve disj_diff_fst : spath.
@@ -524,8 +616,6 @@ Fixpoint vset {V} `{Value V nodes} (p : vpath) (w : V) (v : V) :=
   end.
 Notation "v .[[ p <- w ]]" := (vset p w v) (left associativity, at level 50).
 
-Definition anon := positive.
-
 (** * Interface for states. *)
 (** The main ideas for the [State] typeclass are that:
    - A state can be accessed by positives. Any accessor (variable, anonymous binding, abstraction
@@ -539,8 +629,8 @@ Definition anon := positive.
 (** Note: I am not satisfied with accessors being positive numbers. It should be an arbitrary type.
     In particular, it would be more natural to use a sum type. *)
 Class State (state : Type) V `{Value V} := {
-  get_map : state -> Pmap V;
-  alter_at_accessor : (V -> V) -> positive -> state -> state;
+  get_map : state -> gmap Acc V;
+  alter_at_accessor : (V -> V) -> Acc -> state -> state;
 
   (** The [extra] type describes all the information that is not contained in the positive
       map. For example, it can be the unit type if [get_map] is injective. For LLBC## and
@@ -558,16 +648,8 @@ Class State (state : Type) V `{Value V} := {
   get_map_alter S f a : get_map (alter_at_accessor f a S) = alter f a (get_map S);
 
   (** Generic management of anonymous bindings. *)
-  (* TODO: this should be a superclass of [State] *)
-  (* The injection from anonymous bindings to positive accessors: *)
-  anon_accessor : anon -> positive;
-  (* The reciprocal injection. *)
-  accessor_anon : positive -> option anon;
-  anon_accessor_inj a : accessor_anon (anon_accessor a) = Some a;
-  (* It is always possible to add an anonymous value. This insert a new value in the state map,
-     and it does not affect the "extra" part of the state. *)
   add_anon : anon -> V -> state -> state;
-  get_map_add_anon a v S : get_map (add_anon a v S) = insert (anon_accessor a) v (get_map S);
+  get_map_add_anon a v S : get_map (add_anon a v S) = insert (Acc_anon a) v (get_map S);
   get_extra_add_anon a v S : get_extra (add_anon a v S) = get_extra S;
 }.
 (** Reading at an accessor is performed by only reading in the state map. *)
@@ -810,9 +892,9 @@ Section GetSetPath.
   Lemma get_node_vset_vget_not_prefix v p q w (Hnot_prefix : ~vprefix q p) :
     get_node (v.[[q <- w]].[[p]]) = get_node (v.[[p]]).
   Proof.
-    destruct (comparable_vpaths p q) as [<- | | (? & ? & ?) | ].
+    destruct (comparable_vpaths p q) as [<- | | ? ? ? | ].
     - destruct Hnot_prefix. exists nil. apply app_nil_r.
-    - apply get_node_vset_vget_strict_prefix. assumption.
+    - apply get_node_vset_vget_strict_prefix. eexists _, _. eassumption.
     - firstorder.
     - rewrite vset_vget_disj; [reflexivity | symmetry; assumption].
   Qed.
@@ -983,9 +1065,7 @@ Section GetSetPath.
 
   Lemma valid_spath_implies_valid_spath_var (S : state) p :
     valid_spath S p -> valid_spath S (p.1, []).
-  Proof.
-    intros. rewrite spath_var_app_vpath in H0. eapply valid_spath_app ; eauto.
-  Qed.
+  Proof. rewrite spath_var_app_vpath at 1. apply valid_spath_app. Qed.
 
   Lemma get_not_bot_valid_spath (S : state) p : S.[p] <> bot -> valid_spath S p.
   Proof.
@@ -1156,8 +1236,8 @@ Section GetSetPath.
   Proof.
     destruct (comparable_spaths p q) as [<- | | | ].
     - destruct Hnot_prefix. reflexivity.
-    - apply get_node_sset_sget_strict_prefix. assumption.
-    - destruct Hnot_prefix. apply strict_prefix_is_prefix. assumption.
+    - apply get_node_sset_sget_strict_prefix. eexists _, _. eassumption.
+    - destruct Hnot_prefix. apply strict_prefix_is_prefix. eexists _, _. eassumption.
     - rewrite sset_sget_disj; reflexivity || symmetry; assumption.
   Qed.
 
@@ -1232,10 +1312,10 @@ Section GetSetPath.
   Lemma vset_not_prefix_valid v p q w :
     ~vstrict_prefix q p -> valid_vpath v p -> valid_vpath (v.[[q <- w]]) p.
   Proof.
-    intros ? G. destruct (comparable_vpaths p q) as [<- |(? & ? & <-) | | ].
+    intros K G. destruct (comparable_vpaths p q) as [<- | ? ? <- | | ].
     - eapply vset_same_valid; exact G.
     - rewrite vset_app_split. eapply vset_same_valid; exact G.
-    - contradiction.
+    - subst. exfalso. apply K. eexists _, _. reflexivity.
     - apply vset_disj_valid; assumption.
   Qed.
 
@@ -1263,11 +1343,11 @@ Section GetSetPath.
   Lemma _sset_not_prefix_valid (S : state) p q v :
     ~strict_prefix q p -> valid_spath S p -> valid_spath (S.[q <- v]) p.
   Proof.
-    intros ? valid_p.
-    destruct (comparable_spaths p q) as [<- | (i & r & <-) | | Hdisj ].
+    intros G valid_p.
+    destruct (comparable_spaths p q) as [<- | i r <- | | Hdisj ].
     - apply sset_prefix_right_valid; [reflexivity | assumption].
     - apply sset_prefix_right_valid; [ | assumption]. eexists. reflexivity.
-    - contradiction.
+    - subst. exfalso. apply G. eexists _, _. reflexivity.
     - destruct valid_p as (w & ? & ?). unfold sset.
       destruct Hdisj as [ | (<- & ?)].
       + exists w. split; [ | assumption]. now rewrite get_map_alter, lookup_alter_ne.
@@ -1306,7 +1386,7 @@ Section GetSetPath.
   Qed.
 
   (** * Management of anonymous bindings. *)
-  Definition fresh_anon S a := get_at_accessor S (anon_accessor a) = None.
+  Definition fresh_anon S a := get_at_accessor S (Acc_anon a) = None.
   Hint Unfold fresh_anon : core.
 
   Lemma _fresh_anon_sset S p v a : fresh_anon S a -> fresh_anon (S.[p <- v]) a.
@@ -1320,44 +1400,41 @@ Section GetSetPath.
       apply _fresh_anon_sset. eassumption.
   Qed.
 
-  (* Note: by injectivity, the hypothesis anon_accessor a <> anon_accessor b could be
-   * replaces by a <> b. *)
+  (* Note: by injectivity, the hypothesis [Acc_anon a <> Acc_anon b] could be
+     replaced by [a <> b]. *)
   Lemma fresh_anon_add_anon S a b v :
-    fresh_anon (S,, a |-> v) b <-> (fresh_anon S b /\ anon_accessor a <> anon_accessor b).
+    fresh_anon (S,, a |-> v) b <-> (fresh_anon S b /\ Acc_anon a <> Acc_anon b).
   Proof.
     unfold fresh_anon. rewrite get_map_add_anon. split.
-    - intros G. assert (anon_accessor a <> anon_accessor b).
+    - intros G. assert (Acc_anon a <> Acc_anon b).
       { intros Heq. rewrite Heq in G. rewrite lookup_insert_eq in G. discriminate. }
       rewrite lookup_insert_ne in G by assumption. auto.
     - intros (? & ?). rewrite lookup_insert_ne; assumption.
   Qed.
 
   Lemma fresh_anon_diff S a b v
-    (get_a : get_at_accessor S (anon_accessor a) = Some v) (fresh_b : fresh_anon S b) :
+    (get_a : get_at_accessor S (Acc_anon a) = Some v) (fresh_b : fresh_anon S b) :
     a <> b.
   Proof. congruence. Qed.
 
   Lemma get_at_accessor_add_anon (S : state) a x v :
-    x <> anon_accessor a -> get_at_accessor (S,, a |-> v) x = get_at_accessor S x.
+    x <> Acc_anon a -> get_at_accessor (S,, a |-> v) x = get_at_accessor S x.
   Proof. intros ?. rewrite get_map_add_anon, lookup_insert_ne; auto. Qed.
-
-  Lemma anon_accessor_diff a b : a <> b -> anon_accessor a <> anon_accessor b.
-  Proof. intros ? G%(f_equal accessor_anon). rewrite !anon_accessor_inj in G. congruence. Qed.
 
   Lemma add_anon_commute (S : state) (a b : anon) (v w : V) :
     a <> b -> S,, a |-> v,, b |-> w = S,, b |-> w,, a |-> v.
   Proof.
     intros ?. apply state_eq_ext.
-    - rewrite !get_map_add_anon. apply insert_insert_ne, anon_accessor_diff. congruence.
+    - rewrite !get_map_add_anon. apply insert_insert_ne. congruence.
     - rewrite !get_extra_add_anon. reflexivity.
   Qed.
 
   Lemma sget_add_anon (S : state) a v p :
-    fst p <> anon_accessor a -> (S,, a |-> v).[p] = S.[p].
+    fst p <> Acc_anon a -> (S,, a |-> v).[p] = S.[p].
   Proof. intros ?. autounfold. rewrite get_at_accessor_add_anon; auto. Qed.
 
   Lemma sset_add_anon (S : state) a v w p :
-    fst p <> anon_accessor a -> (S,, a |-> w).[p <- v] = S.[p <- v],, a |-> w.
+    fst p <> Acc_anon a -> (S,, a |-> w).[p <- v] = S.[p <- v],, a |-> w.
   Proof.
     autounfold. intros ?. apply state_eq_ext.
     - rewrite get_map_alter, !get_map_add_anon, get_map_alter.
@@ -1366,22 +1443,22 @@ Section GetSetPath.
   Qed.
 
   Lemma sset_anon (S : state) a v w p :
-    fst p = anon_accessor a -> (S,, a |-> v).[p <- w] = S,, a |-> v.[[snd p <- w]].
+    fst p = Acc_anon a -> (S,, a |-> v).[p <- w] = S,, a |-> v.[[snd p <- w]].
   Proof.
     unfold sset. intros ->. apply state_eq_ext.
     - rewrite get_map_alter, !get_map_add_anon, alter_insert_eq. reflexivity.
     - rewrite get_extra_alter, !get_extra_add_anon. reflexivity.
   Qed.
 
-  Lemma sget_anon (S : state) a v p : fst p = anon_accessor a -> (S,, a |-> v).[p] = v.[[snd p]].
+  Lemma sget_anon (S : state) a v p : fst p = Acc_anon a -> (S,, a |-> v).[p] = v.[[snd p]].
   Proof. unfold sget. intros ->. rewrite get_map_add_anon, lookup_insert_eq. reflexivity. Qed.
 
   Lemma disj_spath_add_anon S a p q :
-    fresh_anon S a -> valid_spath S p -> disj p (anon_accessor a, q).
+    fresh_anon S a -> valid_spath S p -> disj p (Acc_anon a, q).
   Proof. unfold fresh_anon. intros ? (? & ? & _). left. cbn. congruence. Qed.
 
   Lemma disj_spath_add_anon' S a p q :
-    fresh_anon S a -> valid_spath S p -> disj (anon_accessor a, q) p.
+    fresh_anon S a -> valid_spath S p -> disj (Acc_anon a, q) p.
   Proof. symmetry. eapply disj_spath_add_anon; eassumption. Qed.
 
   Lemma valid_spath_add_anon S a p v :
@@ -1391,7 +1468,7 @@ Section GetSetPath.
     rewrite get_map_add_anon, lookup_insert_ne by congruence. assumption.
   Qed.
 
-  Lemma valid_spath_anon S a v p : valid_vpath v p -> valid_spath (S,, a |-> v) (anon_accessor a, p).
+  Lemma valid_spath_anon S a v p : valid_vpath v p -> valid_spath (S,, a |-> v) (Acc_anon a, p).
   Proof.
     intro. exists v. split; [ | assumption]. rewrite get_map_add_anon, lookup_insert_eq.
     reflexivity.
@@ -1399,11 +1476,11 @@ Section GetSetPath.
 
   Lemma valid_spath_add_anon_cases S a v p :
     valid_spath (S,, a |-> v) p ->
-      fst p <> anon_accessor a /\ valid_spath S p \/
-      fst p = anon_accessor a /\ valid_vpath v (snd p).
+      fst p <> Acc_anon a /\ valid_spath S p \/
+      fst p = Acc_anon a /\ valid_vpath v (snd p).
   Proof.
     unfold valid_spath. intros valid_p.
-    destruct (decide (fst p = anon_accessor a)) as [Heq_p_a | ].
+    destruct (decide (fst p = Acc_anon a)) as [Heq_p_a | ].
     - right. split; [assumption | ]. rewrite Heq_p_a in valid_p.
       rewrite get_map_add_anon, lookup_insert_eq in valid_p.
       destruct valid_p as (? & Heq_v & ?). inversion Heq_v. assumption.
@@ -1412,11 +1489,11 @@ Section GetSetPath.
   Qed.
 
   Lemma valid_spath_diff_fresh_anon S a p :
-    fresh_anon S a -> valid_spath S p -> fst p <> anon_accessor a.
+    fresh_anon S a -> valid_spath S p -> fst p <> Acc_anon a.
   Proof. intros ? (? & ? & _). congruence. Qed.
 
   Lemma valid_spath_diff_fresh_anon' S a b p :
-    fresh_anon S a -> valid_spath S (anon_accessor b, p) -> b <> a.
+    fresh_anon S a -> valid_spath S (Acc_anon b, p) -> b <> a.
   Proof. intros ? (? & G & _). cbn in G. congruence. Qed.
 
   (* TODO: move? *)
@@ -1710,7 +1787,7 @@ Section GetSetPath.
     - intros q valid_q. specialize (G q). rewrite sget_add_anon in G.
       + apply G. apply valid_spath_add_anon; assumption.
       + eapply valid_spath_diff_fresh_anon; eassumption.
-    - intros q valid_q. specialize (G (anon_accessor a, q)).
+    - intros q valid_q. specialize (G (Acc_anon a, q)).
       rewrite sget_anon in G by reflexivity. apply G.
       apply valid_spath_anon. assumption.
   Qed.
@@ -1830,8 +1907,7 @@ Section GetSetPath.
       + rewrite sset_sget_prefix in G by assumption.
         erewrite <-(vset_same _ r), <-vset_twice_equal, <-sget_app.
         apply not_contains_outer_vset; eassumption.
-      + assert (disj p q)
-          by auto using prove_disj, not_prefix_implies_neq, not_prefix_implies_not_strict_prefix.
+      + assert (disj p q) by now apply prove_disj'.
         rewrite sset_sget_disj in G by (symmetry; assumption).
         assumption.
     - rewrite sget_invalid by assumption. rewrite sget_invalid in G; [exact G | ].
@@ -1940,9 +2016,9 @@ Section GetSetPath.
   (** It is always possible to choose an anonymous variable that is not in the state. *)
   (* TODO: move *)
   Definition maybe_add_anon k (anons_set : gset anon) :=
-    match accessor_anon k with
-    | Some a => union anons_set (singleton a)
-    | None => anons_set
+    match k with
+    | Acc_anon a => union anons_set (singleton a)
+    | _ => anons_set
     end.
 
   Definition anons_set S := map_fold (fun k _ => maybe_add_anon k) empty (get_map S).
@@ -1950,11 +2026,11 @@ Section GetSetPath.
   Lemma not_elem_of_anons_set_is_fresh S a : ~elem_of a (anons_set S) -> fresh_anon S a.
   Proof.
     intros G. unfold fresh_anon.
-    destruct (get_at_accessor S (anon_accessor a)) eqn:EQN; [ | reflexivity].
+    destruct (get_at_accessor S (Acc_anon a)) eqn:EQN; [ | reflexivity].
     exfalso. apply G. unfold anons_set.
     apply insert_delete_id in EQN. rewrite <-EQN, map_fold_insert_L.
-    - unfold maybe_add_anon. rewrite anon_accessor_inj. set_solver.
-    - unfold maybe_add_anon. intros. destruct accessor_anon; destruct accessor_anon; set_solver.
+    - unfold maybe_add_anon. set_solver.
+    - unfold maybe_add_anon. intros [ ] [ ] *; set_solver.
     - simpl_map. reflexivity.
   Qed.
 
@@ -1976,11 +2052,11 @@ Section GetSetPath.
     intros ? ? eq_add_anon. split.
     - apply state_eq_ext.
       + apply (f_equal get_map) in eq_add_anon. rewrite !get_map_add_anon in eq_add_anon.
-        apply (f_equal (delete (anon_accessor a))) in eq_add_anon.
+        apply (f_equal (delete (Acc_anon a))) in eq_add_anon.
         rewrite !delete_insert_id in eq_add_anon; assumption.
       + apply (f_equal get_extra) in eq_add_anon. rewrite !get_extra_add_anon in eq_add_anon.
         exact eq_add_anon.
-    - apply (f_equal (fun S => S.[(anon_accessor a, [])])) in eq_add_anon.
+    - apply (f_equal (fun S => S.[(Acc_anon a, [])])) in eq_add_anon.
       rewrite !sget_anon in eq_add_anon by reflexivity. exact eq_add_anon.
   Qed.
 
@@ -2007,7 +2083,7 @@ Section GetSetPath.
   Qed.
 
   Lemma no_ancestor_add_anon P S p a v :
-    fst p <> anon_accessor a -> no_ancestor P (S,, a |-> v) p <-> no_ancestor P S p.
+    fst p <> Acc_anon a -> no_ancestor P (S,, a |-> v) p <-> no_ancestor P S p.
   Proof.
     intros ?. split.
     - intros G ? ? Hprefix. eapply G; [ | eassumption]. rewrite sget_add_anon; [assumption | ].
@@ -2017,11 +2093,11 @@ Section GetSetPath.
       + destruct Hprefix  as (? & ? & <-). assumption.
   Qed.
 
-  Lemma no_ancestor_anon P S p a v (G : fst p = anon_accessor a) :
+  Lemma no_ancestor_anon P S p a v (G : fst p = Acc_anon a) :
     no_ancestor P (S,, a |-> v) p <-> no_ancestor_val P v (snd p).
   Proof.
     destruct p; cbn in *. subst. split.
-    - intros G q ? (i & r & <-). eapply G with (q := (anon_accessor a, q)).
+    - intros G q ? (i & r & <-). eapply G with (q := (Acc_anon a, q)).
       + rewrite sget_anon by reflexivity. assumption.
       + exists i, r. reflexivity.
     - intros G ? K (i & r & L). rewrite sget_anon in K.
@@ -2038,9 +2114,9 @@ Section GetSetPath.
       + rewrite <-sget_app. exact G.
       + exists i, r. rewrite <-app_spath_vpath_assoc in K.
         eapply app_spath_vpath_inv_head. exact K.
-    - destruct (comparable_spaths sp p) as [ | | (? & ? & <-) | Hdisj].
+    - destruct (comparable_spaths sp p) as [ | ? ? <- | ? ? <- | Hdisj].
       + subst. apply not_prefix. reflexivity.
-      + eapply no_ancestor_p; eassumption.
+      + eapply no_ancestor_p; [eassumption | ]. eexists _, _. reflexivity.
       + apply not_prefix. eexists. reflexivity.
       + eapply disj_if_left_disj_prefix in Hdisj.
         eapply not_prefix_disj; [exact Hdisj | ]. eexists. exact K.
@@ -2181,12 +2257,10 @@ Hint Extern 0 (~ (@eq spath _ _)) => congruence : spath.
 Hint Resolve-> fresh_anon_sset : spath weight.
 Hint Rewrite<- @fresh_anon_sset : spath.
 
-(* Resolution of goals of the form [fst p <> anon_accessor a]
+(* Resolution of goals of the form [fst p <> Acc_anon a]
    They are used to solve the conditions of the rewrite lemmas sget_add_anon and sset_add_anon. *)
 Hint Resolve valid_spath_diff_fresh_anon : spath.
 Hint Resolve valid_spath_diff_fresh_anon' : spath.
-Lemma diff_first_app_spath_vpath p q x : fst p <> x -> fst (p +++ q) <> x.
-Proof. easy. Qed.
 Hint Resolve diff_first_app_spath_vpath : spath.
 
 (** Hints for [no_ancestor]: *)
@@ -2214,14 +2288,14 @@ Hint Immediate not_disj_strict_prefix' : spath.
 Hint Immediate vstrict_prefix_is_vprefix : spath.
 
 (* Hint Immediate<- disj_common_prefix : spath. *)
-Lemma _disj_common_prefix p q r : vdisj q r -> disj (p +++ q) (p +++ r).
+Lemma disj_common_prefixr2l p q r : vdisj q r -> disj (p +++ q) (p +++ r).
 Proof. rewrite disj_common_prefix. auto. Qed.
-Hint Immediate _disj_common_prefix : spath.
+Hint Immediate disj_common_prefixr2l : spath.
 
 (* Hint Immediate<- disj_common_index : spath. *)
-Lemma _disj_common_index i p q : vdisj p q -> disj (i, p) (i, q).
+Lemma disj_common_indexr2l i p q : vdisj p q -> disj (i, p) (i, q).
 Proof. rewrite disj_common_index. auto. Qed.
-Hint Immediate _disj_common_index : spath.
+Hint Immediate disj_common_indexr2l : spath.
 
 (** In case the where the immediate hints are not sufficient, this tactic helps reduce the goal.
    The idea is that when we prove a comparison [C p q], this tactic generated subgoals [D p q] that are weaker ([D p q -> C p q]) and tries to solve as many goals as possible using automatic resolution.
@@ -2317,7 +2391,7 @@ Ltac validity0 :=
       validity0
   | |- valid_spath (?S.[?p <- ?v]) ?q =>
       apply sset_not_prefix_valid; [ | validity0]
-  | |- valid_spath (?S,, ?a |-> _) (anon_accessor ?a, ?q) =>
+  | |- valid_spath (?S,, ?a |-> _) (Acc_anon ?a, ?q) =>
       apply valid_spath_anon;
       validity0
   | |- valid_spath (?S,, _ |-> _) ?p =>
@@ -2428,12 +2502,11 @@ Ltac states_eq :=
 (* Simple simplifications: *)
 (* TODO: I should rely on [cbn [fst]] and [cbn [snd]] instead. *)
 Hint Rewrite app_nil_r : spath.
-Lemma snd_app (v : spath) w : snd (v +++ w) = (snd v) ++ w. Proof. reflexivity. Qed.
-Hint Rewrite @snd_app : spath.
+Hint Rewrite snd_app : spath.
 
 (* Re-parenthizing spaths and vpaths. *)
 Hint Rewrite <- app_assoc : spath.
-Hint Rewrite <- @app_spath_vpath_assoc : spath.
+Hint Rewrite <- app_spath_vpath_assoc : spath.
 Hint Rewrite app_spath_vpath_nil_r : spath.
 
 (* When the term to rewrite contains a subterm of the form S.[q <- v].[v], it is not in normal
@@ -2538,75 +2611,7 @@ Ltac weight_inequality :=
 Lemma lookup_alter_at_accessor_None {state} {val} `{IsState : State state val} :
   forall S p1 p2 vset,
     (get_map S) !! p1 = None <-> (get_map (alter_at_accessor vset p2 S)) !! p1 = None.
-  Proof.
-    intros S sp vset ; split ; intros Hget_map ;
-    rewrite get_map_alter in *; rewrite lookup_alter_None in * ; auto.
-  Qed.
-
-Lemma decidable_prefix' (p q : spath) : {r & p +++ r = q } + {~prefix p q}.
 Proof.
-  destruct p. rewrite <- rev_involutive with (l := v).
-  remember (rev v) as rev_v. generalize dependent v. induction rev_v ; intros v Heq.
-  - apply f_equal with (f := @rev nat) in Heq. rewrite rev_involutive in Heq.
-    simpl in Heq. subst.
-    destruct (decide (p = q.1)).
-    * left. subst. apply existT with (x := q.2). by rewrite surjective_pairing.
-    * right. destruct (decidable_prefix (p, []) q) ; auto.
-      destruct H as (r & ?). apply f_equal with (f := fst) in H. simpl in H. auto.
-  - apply f_equal with (f := @rev nat) in Heq. simpl in Heq.
-    rewrite rev_involutive in Heq. 
-    specialize (IHrev_v (rev rev_v)). rewrite rev_involutive in IHrev_v.
-    simpl.
-    destruct (IHrev_v eq_refl) as [(r & ?) | ].
-    * destruct r.
-      ** rewrite Heq. rewrite app_spath_vpath_nil_r in e. right.
-         replace (p, v) with ((p, rev rev_v) +++ [a]) by (rewrite <- Heq ; reflexivity).
-         rewrite <- e. intros ?. destruct H. apply f_equal with (f := snd) in H.
-         simpl in H. apply f_equal with (f := length) in H. rewrite !length_app in H.
-         simpl in H. lia.
-      ** destruct (decide (a = n)).
-         *** rewrite e0 in *. left. apply existT with (x := r).
-             rewrite Heq.
-             replace (p, v) with ((p, rev rev_v) +++ [n]) by (rewrite <- Heq ; easy). 
-             rewrite <- app_spath_vpath_assoc. by simpl.
-         *** right. rewrite Heq. intros (? & ?).
-             replace (p, v) with ((p, rev rev_v) +++ [a]) in H
-                 by (rewrite <- Heq ; easy).
-             rewrite <- app_spath_vpath_assoc, <- e in H.
-             apply app_spath_vpath_inv_head in H. simpl in H.
-             apply f_equal with (f := head) in H. injection H as [=]. auto.
-    * right. simpl. intros (r & ?).
-      assert (prefix (p, rev rev_v) q).
-      { exists (a :: r). unfold "+++" in *. simpl in *. rewrite <- app_assoc in H.
-        by simpl in *. }
-      auto.
-Qed.
-
-Lemma decidable_prefix_is_prefix :
-  forall p r,
-    exists equ, decidable_prefix' p (p +++ r) = inleft (existT r equ).
-Proof.
-  intros *. destruct (decidable_prefix' p (p +++ r)) as [ (r' & equ) | npref ].
-  - pose proof equ as equ'.
-    apply app_spath_vpath_inv_head in equ' ; subst.
-    repeat apply f_equal. by exists equ.
-  - by assert (prefix p (p +++ r)) by (exists r ; auto).
-Qed.
-
-Lemma decidable_prefix_is_not_prefix :
-  forall p r,
-    ~ prefix p r ->
-    exists npref, decidable_prefix' p r = inright npref.
-Proof.
-  intros * npref. destruct (decidable_prefix' p r) as [ (r' & equ) | npref' ].
-  - by assert (prefix p r) by (exists r' ; auto).
-  - by exists npref'.
-Qed.
-
-Definition removelast (p : spath) := (p.1, List.removelast p.2).
-
-Lemma removelast_app :
-  forall p q, q <> [] -> removelast (p +++ q) = p +++ List.removelast q.
-Proof.
-  intros * neq. unfold removelast. simpl. rewrite List.removelast_app ; auto.
+  intros S sp vset ; split ; intros Hget_map ;
+  rewrite get_map_alter in *; rewrite lookup_alter_None in * ; auto.
 Qed.

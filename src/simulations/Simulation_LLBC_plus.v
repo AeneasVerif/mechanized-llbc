@@ -148,8 +148,11 @@ Proof.
   - apply IHeval_q_r. eapply eval_proj_valid. eassumption.
 Qed.
 
-Lemma eval_place_valid s p perm pi (H : eval_place s perm p pi) : valid_spath s pi.
-Proof. destruct H as (? & ?). eapply eval_path_valid; eassumption. Qed.
+Lemma eval_place_valid s p perm pi : eval_place s perm p pi -> valid_spath s pi.
+Proof.
+  intros ((? & ?) & ?). eapply eval_path_valid; [ | eassumption].
+  eexists. split; [eassumption | constructor].
+Qed.
 Hint Resolve eval_place_valid : spath.
 
 Lemma eval_path_preservation Sl Sr perm p R :
@@ -171,7 +174,7 @@ Qed.
  * The relation R depends on the rule, but for most rules it is simply going to be the equality. *)
 Lemma eval_place_preservation Sl Sr perm p (R : spath -> spath -> Prop)
   (* Initial case: the relation R must be preserved for all spath corresponding to a variable. *)
-  (R_nil : forall x, R (encode_var x, []) (encode_var x, []))
+  (R_nil : forall x, R (Acc_var x, []) (Acc_var x, []))
   (* All of the variables of Sr are variables of Sl.
    * Since most of the time, Sr is Sl with alterations on region abstractions, anonymous variables
    * or by sset, this is always true. *)
@@ -179,13 +182,11 @@ Lemma eval_place_preservation Sl Sr perm p (R : spath -> spath -> Prop)
   (Hsim : forall proj, forward_simulation R R (eval_proj Sr perm proj) (eval_proj Sl perm proj)) :
   forall pi_r, eval_place Sr perm p pi_r -> exists pi_l, R pi_l pi_r /\ eval_place Sl perm p pi_l.
 Proof.
-  intros pi_r ((? & G%mk_is_Some & _) & Heval_path).
-  cbn in G. unfold encode_var in G. rewrite !sum_maps_lookup_l in G.
+  intros pi_r ((? & G) & Heval_path). cbn in G. rewrite get_at_var in G. apply mk_is_Some in G.
   rewrite <-elem_of_dom, <-dom_eq, elem_of_dom, <-get_at_var in G. destruct G as (? & ?).
   eapply eval_path_preservation in Heval_path; [ | eassumption].
   edestruct Heval_path as (pi_l' & ? & ?); [apply R_nil | ].
-  exists pi_l'. split; [assumption | ]. split; [ | assumption].
-  eexists. split; [eassumption | constructor].
+  exists pi_l'. split; [assumption | ]. split; [eexists | ]; eassumption.
 Qed.
 
 Lemma sset_preserves_vars_dom S sp v : dom (vars (S.[sp <- v])) = dom (vars S).
@@ -217,7 +218,7 @@ Qed.
 (* While we only have mutable loans and borrows, we cannot "jump into" an abstraction. When we
  * introduce shared loans/borrows, we need to redefine this relation. *)
 Definition rel_ToAbs a i (p q : spath) :=
-  p = q /\ ~in_abstraction i (fst p) /\ fst p <> anon_accessor a.
+  p = q /\ ~in_abstraction i (fst p) /\ fst p <> Acc_anon a.
 
 (* Note: the hypothesis [no_borrow] is not necessary to prove this lemma. *)
 (* The hypothesis [no_loan] is not necessary yet, but it will be when we introduce shared
@@ -230,7 +231,7 @@ Lemma eval_place_ToAbs S a i v A p perm
   exists pi_l, rel_ToAbs a i pi_l pi_r /\ (S,, a |-> v) |-{p} p =>^{perm} pi_l.
 Proof.
   apply eval_place_preservation.
-  - repeat split; [now eapply var_not_in_abstraction | inversion 1].
+  - repeat split; [eauto with spath | inversion 1].
   - reflexivity.
   - intros proj pi_r pi_r' Heval_proj ? (-> & ? & ?). exists pi_r'.
     inversion Heval_proj; subst. repeat split; auto.
@@ -242,7 +243,7 @@ Qed.
  * Ex: Sr = Sl.[p <- v],, a |- w, or Sr = remove_anon a Sl
  * Any valid spath in Sl and Sr cannot be in the anonymous variable a.
  * The relation "rel_change_anon a" relates two equal paths in Sl and Sr that are not in a. *)
-Definition rel_change_anon a (p q : spath) := p = q /\ fst p <> anon_accessor a.
+Definition rel_change_anon a (p q : spath) := p = q /\ fst p <> Acc_anon a.
 
 (* Relates two equal paths pi_l and pi_r such that:
  * - Neither is in the anonymous variable a.
@@ -273,12 +274,12 @@ Qed.
 (* Take Sr = Sl.[sp <- bot],, a |-> Sl.[sp] the left state. Relation between the evaluation
  * pi_l in Sl and pi_r in Sr: *)
 Definition rel_MoveValue_imm sp a pi_l pi_r :=
-  (pi_l = pi_r /\ ~strict_prefix sp pi_l /\ fst pi_l <> encode_anon a) \/
+  (pi_l = pi_r /\ ~strict_prefix sp pi_l /\ fst pi_l <> Acc_anon a) \/
   (* If there is a (non-outer) mutable loan in S.[sp], it's possible to evaluate a place p there.
    * What happens is that in Sl, pi_l is under sp whereas in Sr, pi_r is in the newly added
    * anonymous variable. *)
   (* However, this is only possible when evaluating in mode Imm. *)
-  (exists r, pi_l = sp +++ r /\ pi_r = (encode_anon a, r)).
+  (exists r, pi_l = sp +++ r /\ pi_r = (Acc_anon a, r)).
 
 Lemma eval_place_MoveValue_imm S sp a p
   (fresh_a : fresh_anon S a)
@@ -413,10 +414,10 @@ Proof.
 Qed.
 
 Definition rel_Borrow_Abstraction i j a (p q : spath) :=
-  p = q /\ fst p <> anon_accessor a /\ fst p <> encode_abstraction (i, j).
+  p = q /\ fst p <> Acc_anon a /\ fst p <> Acc_abstraction i j.
 
 Definition rel_Borrow_Abstraction_Mut a (p q : spath) :=
-  p = q /\ fst p <> anon_accessor a /\ not_in_abstraction p.
+  p = q /\ fst p <> Acc_anon a /\ not_in_abstraction p.
 
 Lemma eval_place_Borrow_Abstraction S i j a A perm p l' ty
   (fresh_i : fresh_abstraction S i) (fresh_j : lookup j A = None)
@@ -441,14 +442,14 @@ Lemma eval_place_Borrow_Abstraction_Mut S i j a A perm p l' ty (Hperm : perm <> 
                S,,, i |-> A |-{p} p =>^{perm} pi_l.
 Proof.
   apply eval_place_preservation.
-  - split; [reflexivity | split; [inversion 1 | eapply var_not_in_abstraction; reflexivity] ].
+  - split; [reflexivity | split; [inversion 1 | eauto with spath] ].
   - reflexivity.
   - intros ? pi_r pi_r' Heval_proj ? (-> & ? & ?). exists pi_r'. destruct Heval_proj.
     + autorewrite with spath in get_q. repeat split; try assumption.
       eapply E_Deref_MutBorrow; autorewrite with spath; eassumption.
 Qed.
 
-Definition rel_Abs_ClearValue i j (p q : spath) := p = q /\ fst p <> encode_abstraction (i, j).
+Definition rel_Abs_ClearValue i j (p q : spath) := p = q /\ fst p <> Acc_abstraction i j.
 
 Definition rel_Abs_ClearValue_Mut (p q : spath) := p = q /\ not_in_abstraction p.
 
@@ -469,7 +470,7 @@ Lemma eval_place_Abs_ClearValue_Mut S i j v A perm p (Hperm : perm <> Imm) :
   exists pi_l, rel_Abs_ClearValue_Mut pi_l pi_r /\ S,,, i |-> insert j v A |-{p} p =>^{perm} pi_l.
 Proof.
   apply eval_place_preservation.
-  - split; [reflexivity | eapply var_not_in_abstraction; reflexivity].
+  - split; [reflexivity | eauto with spath].
   - reflexivity.
   - intros ? pi_r pi_r' Heval_proj ? (-> & ?). exists pi_r'. destruct Heval_proj.
     + repeat split; try assumption.
@@ -590,12 +591,11 @@ Lemma eval_place_permutation S permission P sp permutation
   S |-{p} P =>^{permission} sp ->
   apply_state_permutation permutation S |-{p} P =>^{permission} permutation_spath permutation sp.
 Proof.
-  intros ((v & get_v & _) & H). split.
-  { eexists. split; [ | constructor]. cbn [fst] in *. rewrite get_at_var in *.
-    cbn. simpl_map. reflexivity. }
-  remember (encode_var P.1.1, []) as sp0 eqn:EQN.
+  intros ((v & get_v) & H). split.
+  { eexists. rewrite get_at_var in *. cbn. simpl_map. reflexivity. }
+  remember (Acc_var P.1.1, []) as sp0 eqn:EQN.
   replace sp0 with (permutation_spath permutation sp0)
-    by (unfold permutation_spath; rewrite EQN; cbn [fst]; now rewrite perm_at_var).
+    by (unfold permutation_spath; now rewrite EQN).
   clear EQN get_v. induction H.
   - constructor.
   - econstructor; [ | eassumption]. destruct Heval_proj.
@@ -1009,7 +1009,8 @@ Proof.
     (* Le-Borrow-Abstraction *)
     + eval_place_preservation. autorewrite with spath in * |-.
       execution_step. { econstructor. eassumption. all: autorewrite with spath; assumption. }
-      autorewrite with spath. le_step_left.
+      autorewrite with spath.
+      le_step_left.
       { eapply Le_ValState_FreshLoan.
         eapply Le_Borrow_Abstraction with (l' := l') (a := a).
         all: eauto with spath. not_contains. not_contains. }
@@ -1570,9 +1571,8 @@ Qed.
 
 Lemma eval_place_not_in_abstraction S p sp : S |-{p} p =>^{Mut} sp -> not_in_abstraction sp.
 Proof.
-  intros (_ & H). remember (encode_var p.1.1, []) as sp0 eqn:EQN.
-  assert (not_in_abstraction sp0).
-  { rewrite EQN. intros ? (? & ?). discriminate. }
+  intros (_ & H). remember (Acc_var p.1.1, []) as sp0 eqn:EQN.
+  assert (not_in_abstraction sp0). { rewrite EQN. constructor. }
   clear EQN. induction H.
   - assumption.
   - apply IHeval_path. destruct Heval_proj. assumption.
@@ -1612,7 +1612,7 @@ Proof.
     destruct (decidable_prefix sp_store sp) as [(r & <-) | ].
     (* Case 1: the symbolic value is introduced in the overwritten value. *)
     + autorewrite with spath in *. eapply le_step_left.
-      { econstructor. eapply Le_ToSymbolic with (sp := (encode_anon b, r)).
+      { econstructor. eapply Le_ToSymbolic with (sp := (Acc_anon b, r)).
         all: autorewrite with spath; eassumption. }
       autorewrite with spath. reflexivity.
     (* Case 2: the symbolic value is introduced in the overwritten value. *)
@@ -1655,7 +1655,7 @@ Proof.
     destruct (decidable_prefix sp_store sp) as [(r & <-) | ].
     + autorewrite with spath in *.
       le_step_left.
-      { econstructor. eapply Le_MoveValue with (sp := (anon_accessor b, r)) (a := a).
+      { econstructor. eapply Le_MoveValue with (sp := (Acc_anon b, r)) (a := a).
         autorewrite with spath. assumption.
         eauto with spath.
         eauto with spath.
@@ -1716,7 +1716,7 @@ Proof.
     (* Case 1: the fresh mutable loan is introduced in the value we overwrite. *)
     + le_step_left.
       { eapply Le_FreshLoan.
-        apply Le_Fresh_MutLoan with (a := a) (sp := (anon_accessor b, q)) (l' := l').
+        apply Le_Fresh_MutLoan with (a := a) (sp := (Acc_anon b, q)) (l' := l').
         eauto with spath. validity. eauto with spath.
         autorewrite with spath. eassumption. not_contains. }
       states_eq.
@@ -1741,7 +1741,7 @@ Proof.
     (* Case 1: the renames borrow is in the ovewritten value. *)
     + le_step_left.
       { eapply Le_FreshLoan.
-        eapply Le_Reborrow_MutBorrow with (sp := (anon_accessor b, r)) (a := a) (l1 := l1).
+        eapply Le_Reborrow_MutBorrow with (sp := (Acc_anon b, r)) (a := a) (l1 := l1).
         eauto with spath. autorewrite with spath. eassumption. eauto with spath.
         autorewrite with spath in Htype |- *. exact Htype. not_contains. }
       states_eq.
@@ -1986,7 +1986,7 @@ Lemma fresh_mut_loan_get_loan S l sp a p ty ty' (fresh_l : is_fresh l S) :
   get_node ((S.[sp <- loan^m(ty, l)],, a |-> borrow^m(l, S.[sp])).[p]) = nloan^m(ty', l) ->
   p = sp.
 Proof.
-  intros get_loan. destruct (decide (fst p = anon_accessor a)) as [H | ].
+  intros get_loan. destruct (decide (fst p = Acc_anon a)) as [H | ].
   - autorewrite with spath in get_loan. apply vget_borrow in get_loan; [ | discriminate].
     destruct get_loan as [(_ & ?) | (q & ? & get_loan)].
     + discriminate.
@@ -2080,7 +2080,7 @@ Proof.
     destruct Hadd_anons as (a & fresh_a & Hadd_anons).
     apply add_anon_add_anons in Hadd_anons as Hadd_anons'.
     destruct Hadd_anons' as (S0_anons' & ->).
-    apply add_anons_sset with (p := (anon_accessor a, [])) (v := bot) in Hadd_anons;
+    apply add_anons_sset with (p := (Acc_anon a, [])) (v := bot) in Hadd_anons;
       [ | validity].
     autorewrite with spath in Hadd_anons. cbn -[add_anon bot] in Hadd_anons.
     edestruct IH as (n & s & S1 & S1_anons & ? & ? & ? & ? & ?);
@@ -2088,7 +2088,7 @@ Proof.
     eexists (1 + n), _, _, _. split.
     { eapply MC_trans.
       { constructor.
-        apply Reorg_End_MutBorrow_in_abstraction with (q := (anon_accessor a, [])).
+        apply Reorg_End_MutBorrow_in_abstraction with (q := (Acc_anon a, [])).
         - apply add_anons_fresh_abstraction with (i := i) in Hadd_anons; auto with spath.
         - apply lookup_delete_eq.
         - autorewrite with spath. reflexivity.
@@ -2136,20 +2136,20 @@ Lemma add_anons_abstraction_set S B j v w q S' :
   add_anons S (abstraction_set j q v B) S' ->
   lookup j B = Some w -> valid_vpath w q ->
   exists S'' a,
-    add_anons S B S'' /\ S' = S''.[(anon_accessor a, q) <- v] /\
-    S''.[(anon_accessor a, q)] = w.[[q]].
+    add_anons S B S'' /\ S' = S''.[(Acc_anon a, q) <- v] /\
+    S''.[(Acc_anon a, q)] = w.[[q]].
 Proof.
   unfold abstraction_set. intros Hadd_anons get_w ?.
   erewrite alter_alt_Some, <-insert_delete_eq in Hadd_anons by exact get_w.
   apply add_anons_delete in Hadd_anons; [ | now simpl_map].
   destruct Hadd_anons as (a & fresh_a & Hadd_anons).
   assert (valid_vpath (w .[[ q <- v]]) q) by now apply vset_same_valid.
-  assert (valid_spath S' (anon_accessor a, q)).
+  assert (valid_spath S' (Acc_anon a, q)).
   { eapply add_anons_valid_spath; [ | eassumption]. validity. }
   pose proof Hadd_anons as get_S'_v.
-  eapply add_anons_sget with (p := (anon_accessor a, q)) in get_S'_v; [ | validity].
+  eapply add_anons_sget with (p := (Acc_anon a, q)) in get_S'_v; [ | validity].
   autorewrite with spath in get_S'_v.
-  eapply add_anons_sset with (p := (anon_accessor a, q)) in Hadd_anons; [ | validity].
+  eapply add_anons_sset with (p := (Acc_anon a, q)) in Hadd_anons; [ | validity].
   rewrite sset_anon in Hadd_anons by reflexivity.
   rewrite vset_twice_equal, vset_same in Hadd_anons.
   rewrite add_anons_alt in Hadd_anons.
@@ -2205,7 +2205,7 @@ Qed.
 Lemma not_fresh_add_loan S i j A l ty : ~is_fresh l (S,,, i |-> insert j (loan^m(ty, l)) A).
 Proof.
   set (S' := (S,,, i |-> insert j (loan^m(ty, l)) A)).
-  assert (get_loan : S'.[(encode_abstraction (i, j), [])] = loan^m(ty, l)).
+  assert (get_loan : S'.[(Acc_abstraction i j, [])] = loan^m(ty, l)).
   { unfold S'. erewrite sget_add_abstraction; [ | reflexivity | now simpl_map]. reflexivity. }
   intros fresh_l. eapply fresh_l.
   - apply get_not_bot_valid_spath. rewrite get_loan. discriminate.
@@ -2257,8 +2257,8 @@ Proof.
       { econstructor. apply Le_RemoveAnon; eauto with spath. }
       le_done. { reflexivity. } { lia. }
     (* Case [Le_MoveValue]: *)
-    + destruct (decide (fst p = anon_accessor a)).
-      * destruct (decide (fst q = anon_accessor a)).
+    + destruct (decide (fst p = Acc_anon a)).
+      * destruct (decide (fst q = Acc_anon a)).
         (* Case 1: the borrow and the loan are in the value we move. *)
         -- destruct Hdisj as [ | (_ & Hdisj)]; [congruence | ].
            autorewrite with spath in *.
@@ -2285,7 +2285,7 @@ Proof.
            le_done. { states_eq. } { reflexivity. }
       * rewrite sget_add_anon in get_loan by assumption.
         assert (disj sp p). solve_comp.
-        destruct (decide (fst q = anon_accessor a)).
+        destruct (decide (fst q = Acc_anon a)).
         (* Case 3: the borrow is in the value we move, not the loan. *)
         -- autorewrite with spath in *.
            reorg_step.
@@ -2323,9 +2323,9 @@ Proof.
       le_done. { reflexivity. } { lia. }
     (* Case [Le_AnonValue]: *)
     + (* TODO: automate? *)
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { intros ?. autorewrite with spath in get_borrow. rewrite vget_bot in get_borrow. discriminate. }
-      assert (fst p <> anon_accessor a).
+      assert (fst p <> Acc_anon a).
       { intros ?. autorewrite with spath in get_loan. rewrite vget_bot in get_loan. discriminate. }
       autorewrite with spath in *.
       reorg_step.
@@ -2334,7 +2334,7 @@ Proof.
       { econstructor. apply Le_AnonValue with (a := a). eauto with spath. }
       le_done. { reflexivity. } { lia. }
     (* Case [Le_Fresh_MutLoan]: *)
-    + destruct (decidable_spath_eq q (anon_accessor a, [])) as [-> | ].
+    + destruct (decidable_spath_eq q (Acc_anon a, [])) as [-> | ].
       (* Case 1: the borrow we end is the newly introduced borrow of identifier l'. *)
       * (* We prove that l' = l. *)
         autorewrite with spath in get_borrow. inversion get_borrow. subst.
@@ -2349,12 +2349,12 @@ Proof.
         le_step_left.
         { econstructor. apply Le_AnonValue with (a := a). assumption. }
         le_done. { reflexivity. } { lia. }
-      * assert (fst q <> anon_accessor a).
+      * assert (fst q <> Acc_anon a).
         { eapply not_in_borrow_add_borrow_anon; eassumption. }
         rewrite sget_add_anon in * by assumption.
         assert (disj sp q) by solve_comp.
         autorewrite with spath in *.
-        destruct (decide (fst p = anon_accessor a)).
+        destruct (decide (fst p = Acc_anon a)).
         (* Case 2: the loan we end is in the anonymous binding a, containing the value of
          * the newly introduced loan. *)
         -- autorewrite with spath in get_loan.
@@ -2389,11 +2389,11 @@ Proof.
            le_done. { states_eq. } { reflexivity. }
     (* Case [Le_Reborrow_MutBorrow]: *)
     + (* The pointer we end cannot be in the anonymous binding a, because it contains a loan. *)
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { eapply not_in_borrow_add_borrow_anon; [eassumption | ].
         intros ->. autorewrite with spath in Hno_loan. eapply Hno_loan; constructor. }
       rewrite sget_add_anon in * by assumption.
-      destruct (decide (fst p = anon_accessor a)).
+      destruct (decide (fst p = Acc_anon a)).
       (* Case 1: the borrow we end is the renamed borrow. *)
       * autorewrite with spath in get_loan. autorewrite with spath.
         apply vget_borrow_loan in get_loan; [ | discriminate].
@@ -2445,12 +2445,12 @@ Proof.
              destruct (S.[p]); inversion get_loan; constructor. not_contains. }
            le_done. { states_eq. } { reflexivity. }
     (* Case [Le_Borrow_Abstraction]: *)
-    + assert (fst p <> anon_accessor a).
+    + assert (fst p <> Acc_anon a).
       { intros ?. autorewrite with spath in get_loan.
         assert (not_contains_loan (borrow^m(l', VSymbolic ty'))) as G by not_contains.
         apply (G (snd p)); [validity | rewrite get_loan; constructor]. }
       autorewrite with spath in get_loan.
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { eapply not_in_borrow_add_borrow_anon; [eassumption | ]. intros ->.
         autorewrite with spath in get_borrow. inversion get_borrow. subst.
         apply (fresh_l' p); [validity | ].
@@ -2512,8 +2512,8 @@ Proof.
            rewrite delete_insert_id, delete_insert_ne, delete_singleton_eq in H1 by
            auto.
            subst. reorg_step.
-           { eapply Reorg_End_MutBorrow with (p := (anon_accessor a, []) +++ [0]) (q := q).
-             all: autorewrite with spath; eauto with spath. }
+           { eapply Reorg_End_MutBorrow with (p := (Acc_anon a, []) +++ [0]) (q := q).
+             all: autorewrite with spath; eauto with spath. cbn. constructor. }
            reorg_done.
            autorewrite with spath. le_step_left.
            { econstructor. apply Le_ToAbs with (i := i') (a := a); eauto with spath.
@@ -2546,7 +2546,7 @@ Proof.
       { econstructor. apply Le_RemoveAnon; auto with spath. }
       le_done. { reflexivity. } { lia. }
     (* Case [Le_MoveValue]: *)
-    + process_state_eq. destruct (decide (fst q = anon_accessor a)).
+    + process_state_eq. destruct (decide (fst q = Acc_anon a)).
       (* Case 1: the borrow we end is in the anonymous binding a that contains the moved
        * value. *)
       * autorewrite with spath in *.
@@ -2636,7 +2636,7 @@ Proof.
         { lia. }
     (* Case [Le_AnonValue]: *)
     + process_state_eq.
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { intros ?. autorewrite with spath in get_borrow.
         rewrite vget_bot in get_borrow. discriminate. }
       autorewrite with spath in *. reorg_step.
@@ -2646,7 +2646,7 @@ Proof.
       le_done. { reflexivity. } { lia. }
     (* Case [Le_Fresh_MutLoan]: *)
     + process_state_eq.
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { eapply not_in_borrow_add_borrow_anon; [eassumption | ]. intros ->.
         autorewrite with spath in get_borrow. inversion get_borrow. subst.
         eapply not_fresh_add_loan. eassumption. }
@@ -2661,7 +2661,7 @@ Proof.
       le_done. { states_eq. } { lia. }
     (* Case [Le_Reborrow_MutBorrow]: *)
     + process_state_eq.
-      assert (fst q <> anon_accessor a).
+      assert (fst q <> Acc_anon a).
       { eapply not_in_borrow_add_borrow_anon; [eassumption | ].
         intros ->. autorewrite with spath in Hno_loan. eapply loan_contains_loan, Hno_loan. }
       rewrite sget_add_anon in * by assumption. autorewrite with spath in get_borrow_l0.
@@ -2701,7 +2701,7 @@ Proof.
        * apply insert_is_insert in eq_abs; [ | assumption..].
          destruct eq_abs as [(<- & [=-> ->] & <-) | (? & B & -> & ->)].
          (* Case 1a: the loan we end is the loan we added with [Le_Borrow_Abstraction_n]. *)
-         -- assert (q = (anon_accessor a, [])) as ->.
+         -- assert (q = (Acc_anon a, [])) as ->.
             { apply dec_stable.
               intros K. eapply not_in_borrow_add_borrow_anon in K; [ | eassumption].
               autorewrite with spath in get_borrow.
@@ -2717,7 +2717,7 @@ Proof.
             le_done. { reflexivity. } { lia. }
          (* Case 1b: the loan we end is another loan in thi abstraction. *)
          -- simpl_map.
-             assert (fst q <> anon_accessor a).
+             assert (fst q <> Acc_anon a).
              { eapply not_in_borrow_add_borrow_anon; [eassumption | ]. intros ->.
                autorewrite with spath in get_borrow. inversion get_borrow. subst.
                eapply not_fresh_add_loan. eassumption. }
@@ -2730,7 +2730,7 @@ Proof.
                all: auto with spath. not_contains. }
              le_done. { reflexivity. } { lia. }
        (* Case 2: the loan we end is in another abstraction. *)
-       * assert (fst q <> anon_accessor a).
+       * assert (fst q <> Acc_anon a).
          { eapply not_in_borrow_add_borrow_anon; [eassumption | ]. intros ->.
            autorewrite with spath in get_borrow. inversion get_borrow. subst.
            rewrite <-add_abstraction_commute in fresh_l' by congruence.
@@ -2794,7 +2794,7 @@ Proof.
             * is a symbolic value. *)
            reorg_done.
            le_step_left.
-           { econstructor. apply Le_ToSymbolic with (sp := (anon_accessor a, []) +++ [0]).
+           { econstructor. apply Le_ToSymbolic with (sp := (Acc_anon a, []) +++ [0]).
              all: autorewrite with spath; eassumption. }
            autorewrite with spath. le_done.
            { eapply prove_equiv_states; [reflexivity | ].
@@ -2923,7 +2923,7 @@ Proof.
       le_done. { reflexivity. } { lia. }
     (* Case [Le_Fresh_MutLoan]: *)
     + process_state_eq.
-      apply not_in_abstraction_valid_spath in valid_sp; [ | eauto].
+      apply not_in_abstraction_valid_spath in valid_sp; [ | auto with spath].
       apply add_anons_remove_anon_sset in Hadd_anons; [ | assumption..].
       destruct Hadd_anons as (S'' & Hadd_anons & -> & ?).
       reorg_step.

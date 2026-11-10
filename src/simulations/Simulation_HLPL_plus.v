@@ -217,7 +217,7 @@ Qed.
  * The relation R depends on the rule, but for most rules it is simply going to be the equality. *)
 Lemma eval_place_preservation Sl Sr perm p (R : spath -> spath -> Prop)
   (* Initial case: the relation R must be preserved for all spath corresponding to a variable. *)
-  (R_nil : forall x, R (encode_var x, []) (encode_var x, []))
+  (R_nil : forall x, R (Acc_var x, []) (Acc_var x, []))
   (* All of the variables of Sr are variables of Sl.
    * Since most of the time, Sr is Sl with alterations on anonymous variables or by sset, this is
    * always true. *)
@@ -227,13 +227,11 @@ Lemma eval_place_preservation Sl Sr perm p (R : spath -> spath -> Prop)
   :
   forall pi_r, eval_place Sr perm p pi_r -> exists pi_l, R pi_l pi_r /\ eval_place Sl perm p pi_l.
 Proof.
-  intros pi_r ((? & G%mk_is_Some & _) & Heval_path).
-  cbn in G. unfold encode_var in G. rewrite sum_maps_lookup_l in G.
+  intros pi_r ((? & G) & Heval_path). cbn in G. rewrite get_at_var in G. apply mk_is_Some in G.
   rewrite <-elem_of_dom, <-dom_eq, elem_of_dom, <-get_at_var in G. destruct G as (? & ?).
   eapply eval_path_preservation in Heval_path; [ | eassumption..].
   edestruct Heval_path as (pi_l' & ? & ?); [apply R_nil | ].
-  exists pi_l'. split; [assumption | ]. split; [ | assumption].
-  eexists. split; [eassumption | constructor].
+  exists pi_l'. split; [assumption | ]. split; [eexists | ]; eassumption.
 Qed.
 
 Lemma sset_preserves_vars_dom S sp v : dom (vars (S.[sp <- v])) = dom (vars S).
@@ -759,8 +757,8 @@ Proof.
            { constructor. eassumption.
              autorewrite with spath. not_contains_outer. not_contains_outer. eauto with spath. }
            le_step_right.
-           { eapply Le_MutBorrow_To_Ptr with (sp_loan := (anon_accessor a, r_loan))
-                                             (sp_borrow := (anon_accessor a, r_borrow)).
+           { eapply Le_MutBorrow_To_Ptr with (sp_loan := (Acc_anon a, r_loan))
+                                             (sp_borrow := (Acc_anon a, r_borrow)).
               (* TODO: long *)
               solve_comp. all: autorewrite with spath; eassumption. }
            autorewrite with spath. reflexivity.
@@ -771,7 +769,7 @@ Proof.
              eauto with spath. }
            le_step_right.
            { eapply Le_MutBorrow_To_Ptr with (sp_loan := sp_loan)
-                                             (sp_borrow := (anon_accessor a, r_borrow)).
+                                             (sp_borrow := (Acc_anon a, r_borrow)).
              eauto with spath. all: autorewrite with spath; eassumption. }
            states_eq.
       (* Case 3: the borrow is disjoint from the place we write in. *)
@@ -782,7 +780,7 @@ Proof.
            { constructor.
              eassumption. not_contains_outer. not_contains_outer. eauto with spath. }
            le_step_right.
-           { eapply Le_MutBorrow_To_Ptr with (sp_loan := (anon_accessor a, r_loan))
+           { eapply Le_MutBorrow_To_Ptr with (sp_loan := (Acc_anon a, r_loan))
                                              (sp_borrow := sp_borrow).
              eauto with spath. all: autorewrite with spath; eassumption. }
            states_eq.
@@ -807,7 +805,7 @@ Proof.
       { eapply Store with (sp := sp_store) (a := a); autorewrite with spath.
         eassumption. not_contains_outer. not_contains_outer. assumption. }
       le_step_right.
-      { eapply Le_MutBorrow_To_Ptr with (sp_loan := (anon_accessor a, r))
+      { eapply Le_MutBorrow_To_Ptr with (sp_loan := (Acc_anon a, r))
                                          (sp_borrow := sp_store +++ vp_borrow).
         eauto with spath. all: autorewrite with spath; eassumption. }
       autorewrite with spath. reflexivity.

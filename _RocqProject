@@ -2,8 +2,8 @@
 -R src rustc
 src/base.v
 src/OptionMonad.v
-src/PathToSubtree.v
 src/lang.v
+src/PathToSubtree.v
 src/ListBackInd.v
 src/Symbolic_states.v
 src/semantics/HLPL_No_Anon.v
