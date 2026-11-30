@@ -73,3 +73,4 @@ Chamois-lib/lib/OptionMonad.v
 Chamois-lib/lib/Ordered.v
 Chamois-lib/lib/Zbits.v
 Chamois-lib/riscV/Archi.v
+-docroot docs
