@@ -2228,6 +2228,117 @@ Section StateUniqueConstructor.
 Defined.
 End StateUniqueConstructor.
 
+(** * Similarity between values of two different semantics.
+   We use this class to relate HLPL values to their subset in HLPL+ (ignoring loans and borrows),
+   and LLBC values to their subsets in HLPL+ (ignoring locations and pointers) and LLBC+ (ignoring
+   symbolic values).
+
+   We define a similarity relations on values---[value_similar], and on nodes---[node_similar]. *)
+Class ValueSimilar V0 node0 V1 node1 `{Value V0 node0} `{Value V1 node1} := {
+  node_similar : node0 -> node1 -> Prop;
+  value_similar : V0 -> V1 -> Prop;
+  value_similar_spec v0 v1 :
+    value_similar v0 v1 <->
+      (node_similar (get_node v0) (get_node v1) /\
+       Forall2 value_similar (children v0) (children v1));
+  sim_bot : value_similar bot bot;
+}.
+
+Section ValueSim.
+  Context {V0 node0 V1 node1 : Type}.
+  Context `{ValueSimilar V0 node0 V1 node1}.
+
+  Lemma ith_child_sim_l v0 v1 i w0
+    (Hsim : value_similar v0 v1) (ith_child : lookup i (children v0) = Some w0) :
+    exists w1, lookup i (children v1) = Some w1 /\ value_similar w0 w1.
+  Proof.
+    rewrite value_similar_spec in Hsim. destruct Hsim as (_ & ?).
+    eapply Forall2_lookup_l; eassumption.
+  Qed.
+
+  Lemma ith_child_sim_r v0 v1 i w1
+    (Hsim : value_similar v0 v1) (ith_child : lookup i (children v1) = Some w1) :
+    exists w0, lookup i (children v0) = Some w0 /\ value_similar w0 w1.
+  Proof.
+    rewrite value_similar_spec in Hsim. destruct Hsim as (_ & ?).
+    eapply Forall2_lookup_r; eassumption.
+  Qed.
+
+  Lemma valid_vpath_sim_l v0 v1 p (Hsim : value_similar v0 v1) :
+    valid_vpath v0 p -> valid_vpath v1 p.
+  Proof.
+    intros valid_p. revert v1 Hsim. induction valid_p.
+    - constructor.
+    - intros ? Hsim. eapply ith_child_sim_l in Hsim; [ | eassumption].
+      destruct Hsim as (? & ? & ?). econstructor; eauto.
+  Qed.
+
+  Lemma valid_vpath_sim_r v0 v1 p (Hsim : value_similar v0 v1) :
+    valid_vpath v1 p -> valid_vpath v0 p.
+  Proof.
+    intros valid_p. revert v0 Hsim. induction valid_p.
+    - constructor.
+    - intros ? Hsim. eapply ith_child_sim_r in Hsim; [ | eassumption].
+      destruct Hsim as (? & ? & ?). econstructor; eauto.
+  Qed.
+
+  Lemma invalid_vpath_sim_l v0 v1 p : value_similar v0 v1 -> invalid_vpath v0 p -> invalid_vpath v1 p.
+  Proof.
+    intros. destruct (valid_or_invalid p v1) as [G | ]; [ | assumption].
+    exfalso. eapply valid_vpath_sim_r, not_valid_and_invalid in G; eauto.
+  Qed.
+
+  Lemma vget_sim v0 v1 p : value_similar v0 v1 -> value_similar (v0.[[p]]) (v1.[[p]]).
+  Proof.
+    intros Hsim. destruct (valid_or_invalid p v0) as [Hvalid | ].
+    - revert v1 Hsim. induction Hvalid as [ | v0 i p w0 ith_child].
+      + auto.
+      + intros ? G. rewrite !vget_cons, ith_child.
+        eapply ith_child_sim_l in G; [ | eassumption]. destruct G as (w1 & -> & ?). auto.
+    - rewrite !vget_invalid by eauto using invalid_vpath_sim_l. exact sim_bot.
+  Qed.
+
+  Lemma vset_sim v0 v1 p w0 w1 (sim_v : value_similar v0 v1) (sim_w : value_similar w0 w1) :
+    value_similar (v0.[[p <- w0]]) (v1.[[p <- w1]]).
+  Proof.
+    destruct (valid_or_invalid p v0) as [Hvalid | ].
+    - revert v1 sim_v. induction Hvalid as [ | v0 i p ? ith_child_v0].
+      + auto.
+      + intros v1 sim_v. eapply ith_child_sim_l in ith_child_v0 as G; [ | eassumption].
+        destruct G as (? & ith_child_v1 & ?).
+        rewrite value_similar_spec in sim_v |- *.
+        destruct sim_v as (? & ?). split.
+        * rewrite !get_node_vset_cons by discriminate. assumption.
+        * rewrite !children_vset_cons. apply Forall2_alter; [assumption | ].
+          rewrite ith_child_v0, ith_child_v1. intros ? ? [=<-] [=<-]. auto.
+    - rewrite !vset_invalid by eauto using invalid_vpath_sim_l. exact sim_v.
+  Qed.
+
+  Lemma not_value_contains_sim_r v0 v1 (P0 : node0 -> Prop) (P1 : node1 -> Prop) :
+    value_similar v0 v1 -> not_value_contains P1 v1 ->
+    (forall n0 n1, node_similar n0 n1 -> P0 n0 -> P1 n1) -> not_value_contains P0 v0.
+  Proof.
+    intros Hsim G HP p ?%(valid_vpath_sim_l _ _ _ Hsim) ?. eapply G.
+    - eassumption.
+    - eapply HP; [ | eassumption].
+      eapply vget_sim, value_similar_spec in Hsim as (? & _). eassumption.
+  Qed.
+
+  Lemma not_contains_outer_sim_r
+    (is_mut_borrow0 P0 : node0 -> Prop) (is_mut_borrow1 P1 : node1 -> Prop) :
+    forall v0 v1, value_similar v0 v1 -> not_contains_outer is_mut_borrow1 P1 v1 ->
+    (forall n0 n1, node_similar n0 n1 -> P0 n0 -> P1 n1) ->
+    (forall n0 n1, node_similar n0 n1 -> is_mut_borrow1 n1 -> is_mut_borrow0 n0) ->
+      not_contains_outer is_mut_borrow0 P0 v0.
+  Proof.
+    intros v0 v1 Hsim G HP Hborrow p ? ?. edestruct G as (? & ? & ?).
+    - eapply valid_vpath_sim_l; eassumption.
+    - eapply HP; eauto. eapply vget_sim, value_similar_spec in Hsim as (? & _). eassumption.
+    - eexists. split; [eassumption | ]. eapply Hborrow; eauto.
+      eapply vget_sim, value_similar_spec in Hsim as (? & _). eassumption.
+  Qed.
+End ValueSim.
+
 (** * Automation. *)
 Hint Extern 5 (length (children ?v) = _) =>
   match goal with
