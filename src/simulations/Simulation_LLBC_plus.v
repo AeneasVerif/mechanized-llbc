@@ -148,7 +148,7 @@ Proof.
   - apply IHeval_q_r. eapply eval_proj_valid. eassumption.
 Qed.
 
-Lemma eval_place_valid s p perm pi : eval_place s perm p pi -> valid_spath s pi.
+Lemma eval_place_valid S p perm pi : S |-{p} p =>^{perm} pi -> valid_spath S pi.
 Proof.
   intros ((? & ?) & ?). eapply eval_path_valid; [ | eassumption].
   eexists. split; [eassumption | constructor].
@@ -180,7 +180,7 @@ Lemma eval_place_preservation Sl Sr perm p (R : spath -> spath -> Prop)
    * or by sset, this is always true. *)
   (dom_eq : dom (vars Sl) = dom (vars Sr))
   (Hsim : forall proj, forward_simulation R R (eval_proj Sr perm proj) (eval_proj Sl perm proj)) :
-  forall pi_r, eval_place Sr perm p pi_r -> exists pi_l, R pi_l pi_r /\ eval_place Sl perm p pi_l.
+  forall pi_r, Sr |-{p} p =>^{perm} pi_r -> exists pi_l, R pi_l pi_r /\ Sl |-{p} p =>^{perm} pi_l.
 Proof.
   intros pi_r ((? & G) & Heval_path). cbn in G. rewrite get_at_var in G. apply mk_is_Some in G.
   rewrite <-elem_of_dom, <-dom_eq, elem_of_dom, <-get_at_var in G. destruct G as (? & ?).

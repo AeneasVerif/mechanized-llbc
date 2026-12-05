@@ -4,9 +4,6 @@ From stdpp Require Import fin_maps.
 Require Import base lang Symbolic_states.
 Require Import LLBC_sharp.
 
-Declare Scope llbc_plus_scope.
-Delimit Scope llbc_plus_scope with llbc_plus.
-
 Inductive eval_stmt : nat -> statement -> state -> branching_state -> Prop :=
   | E_Step_Zero s S : S |-{stmt} s ~>{0} empty
   | E_Nop n S : S |-{stmt} Nop ~>{1 + n} {[rUnit := S]}

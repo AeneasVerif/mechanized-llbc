@@ -295,13 +295,20 @@ Qed.
 Declare Scope llbc_sharp_scope.
 Delimit Scope llbc_sharp_scope with llbc_sharp.
 
-(* Notation "'bot'" := VBottom: llbc_sharp_scope. *)
+Declare Scope llbc_plus_scope.
+Delimit Scope llbc_plus_scope with llbc_plus.
+
 Notation "'loan^m' ( ty , l )" := (VMutLoan ty l) : llbc_sharp_scope.
+Notation "'loan^m' ( ty , l )" := (VMutLoan ty l) : llbc_plus_scope.
 Notation "'borrow^m' ( l  , v )" := (VMutBorrow l v) : llbc_sharp_scope.
+Notation "'borrow^m' ( l  , v )" := (VMutBorrow l v) : llbc_plus_scope.
 
 Notation "'nbot'" := NBottom: llbc_sharp_scope.
+Notation "'nbot'" := NBottom: llbc_plus_scope.
 Notation "'nloan^m' ( ty , l )" := (NMutLoan ty l) : llbc_sharp_scope.
+Notation "'nloan^m' ( ty , l )" := (NMutLoan ty l) : llbc_plus_scope.
 Notation "'nborrow^m' ( l )" := (NMutBorrow l) : llbc_sharp_scope.
+Notation "'nborrow^m' ( l )" := (NMutBorrow l) : llbc_plus_scope.
 
 (* Bind Scope llbc_sharp_scope with value. *)
 Open Scope llbc_sharp_scope.
