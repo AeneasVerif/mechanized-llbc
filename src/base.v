@@ -970,7 +970,7 @@ Proof.
   apply subseteq_union_1_L, subseteq_dom. assumption.
 Qed.
 
-(* TODO: when std++ 1.14 is released, delete this function. *)
+(* TODO: when std++ 1.14 is released, delete this lemma. *)
 Lemma kmap_compose {A B C V} `{FinMap A MA} `{FinMap B MB} `{FinMap C MC}
   (m : MA V) (f : A -> B) (g : B -> C) :
   Inj eq eq f -> Inj eq eq g -> kmap (M2 := MC) g (kmap (M2 := MB) f m) = kmap (compose g f) m.
@@ -983,7 +983,7 @@ Proof.
     intros b ->. rewrite lookup_kmap_None by assumption. intros a ->. apply EQN. reflexivity.
 Qed.
 
-(* TODO: request in std++. *)
+(* TODO: when std++ 1.14 is released, delete this lemma. *)
 Lemma list_alter_id0 {A} f (l : list A) i :
   (forall x : A, lookup i l = Some x -> f x = x) -> alter f i l = l.
 Proof.
@@ -992,8 +992,20 @@ Proof.
   destruct (lookup i l) eqn:EQN; [ | reflexivity]. cbn. rewrite H; reflexivity.
 Qed.
 
+(* TODO: when std++ 1.14 is released, replace with [list_alter_id_lookup_None]. *)
 Lemma list_alter_id' {A} f (l : list A) i : lookup i l = None -> alter f i l = l.
 Proof. intros H. apply list_alter_id0. setoid_rewrite H. discriminate. Qed.
+
+(* TODO: std++ request. *)
+Lemma map_Forall2_alter `{FinMap K M} {A B} (m1 : M A) (m2 : M B)
+  (R : K -> A -> B -> Prop) f1 f2 k :
+  map_Forall2 R m1 m2 ->
+  (forall x1 x2, lookup k m1 = Some x1 -> lookup k m2 = Some x2 -> R k (f1 x1) (f2 x2)) ->
+  map_Forall2 R (alter f1 k m1) (alter f2 k m2).
+Proof.
+  intros G ? i. rewrite !lookup_alter. destruct (decide (k = i)); auto.
+  subst. specialize (G i). inversion G; constructor. auto.
+Qed.
 
 Lemma prove_rel A B (R : A -> B -> Prop) x y z : R x y -> y = z -> R x z.
 Proof. congruence. Qed.

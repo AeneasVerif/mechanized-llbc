@@ -2337,6 +2337,82 @@ Section ValueSim.
     - eexists. split; [eassumption | ]. eapply Hborrow; eauto.
       eapply vget_sim, value_similar_spec in Hsim as (? & _). eassumption.
   Qed.
+
+  Context `{!State state0 V0}.
+  Context `{!State state1 V1}.
+
+  Definition state_similar (S0 : state0) (S1 : state1) :=
+    map_Forall2 (fun _ => value_similar) (get_map S0) (get_map S1).
+
+  Lemma valid_spath_sim_l S0 S1 p (Hsim : state_similar S0 S1) :
+    valid_spath S0 p -> valid_spath S1 p.
+  Proof.
+    unfold valid_spath. destruct (Hsim (fst p)); intros (? & [=<-] & ?).
+    eexists. split; eauto using valid_vpath_sim_l.
+  Qed.
+
+  Lemma valid_spath_sim_r S0 S1 p (Hsim : state_similar S0 S1) :
+    valid_spath S1 p -> valid_spath S0 p.
+  Proof.
+    unfold valid_spath. destruct (Hsim (fst p)); intros (? & [=<-] & ?).
+    eexists. split; eauto using valid_vpath_sim_r.
+  Qed.
+
+  Lemma sget_sim S0 S1 p : state_similar S0 S1 -> value_similar (S0.[p]) (S1.[p]).
+  Proof.
+    unfold sget. intros Hsim. destruct (Hsim (fst p)).
+    - apply vget_sim. assumption.
+    - exact sim_bot.
+  Qed.
+
+  Lemma sset_sim S0 S1 p v0 v1 (sim_S : state_similar S0 S1) (sim_v : value_similar v0 v1) :
+    state_similar (S0.[p <- v0]) (S1.[p <- v1]).
+  Proof.
+    unfold sset. unfold state_similar. rewrite !get_map_alter.
+    apply map_Forall2_alter; [exact sim_S | ].
+    intros w0 w1 get_w0 get_w1. apply vset_sim; [ | exact sim_v].
+    destruct (sim_S (fst p)); congruence.
+  Qed.
+
+  Lemma add_anon_sim S0 S1 a v0 v1 (sim_S : state_similar S0 S1) (sim_v : value_similar v0 v1) :
+    state_similar (S0,, a |-> v0) (S1,, a |-> v1).
+  Proof. unfold state_similar. rewrite !get_map_add_anon. now apply map_Forall2_insert_2. Qed.
+
+  Lemma fresh_anon_sim_r S0 S1 a (sim_S : state_similar S0 S1) : fresh_anon S1 a -> fresh_anon S0 a.
+  Proof. specialize (sim_S (Acc_anon a)). intros ?. inversion sim_S; congruence. Qed.
+
+  Lemma not_state_contains_sim_r S0 S1 (P0 : node0 -> Prop) (P1 : node1 -> Prop) :
+    state_similar S0 S1 -> not_state_contains P1 S1 ->
+    (forall n0 n1, node_similar n0 n1 -> P0 n0 -> P1 n1) ->
+    not_state_contains P0 S0.
+  Proof.
+    intros Hsim G HP p ?%(valid_spath_sim_l _ _ _ Hsim) ?. eapply G.
+    - eassumption.
+    - eapply HP; [ | eassumption].
+      eapply sget_sim, value_similar_spec in Hsim as (? & _). eassumption.
+  Qed.
+
+  Lemma no_ancestor_sim_r S0 S1 p (P0 : node0 -> Prop) (P1 : node1 -> Prop) :
+    state_similar S0 S1 -> no_ancestor P1 S1 p ->
+    (forall n0 n1, node_similar n0 n1 -> P0 n0 -> P1 n1) ->
+    no_ancestor P0 S0 p.
+  Proof.
+    intros Hsim G HP ? ?. eapply G, HP; [ | eassumption].
+    eapply sget_sim, value_similar_spec in Hsim as (? & _). eassumption.
+  Qed.
+
+  Lemma get_node_similar S0 S1 p n1 :
+    state_similar S0 S1 -> get_node (S1.[p]) = n1 ->
+    exists n0, get_node (S0.[p]) = n0 /\ node_similar n0 n1.
+  Proof.
+    intros (? & _)%(sget_sim _ _ p)%value_similar_spec ?.
+    exists (get_node (S0.[p])). split; congruence.
+  Qed.
+
+  Definition pair_similar (vS0 : V0 * state0) (vS1 : V1 * state1) :=
+    let (v0, S0) := vS0 in
+    let (v1, S1) := vS1 in
+    value_similar v0 v1 /\ state_similar S0 S1.
 End ValueSim.
 
 (** * Automation. *)
