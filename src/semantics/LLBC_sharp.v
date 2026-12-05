@@ -179,7 +179,7 @@ Definition eval_place S perm (p : place) pi :=
   eval_path S perm (snd (fst p)) (Acc_var (fst (fst p)), []) pi.
 (* TODO: reserved notation. *)
 Global Notation "S  |-{p}  p =>^{ perm } pi" := (eval_place S perm p pi)
-  (at level 50) : llbc_sharp_scope.
+  (at level 50) : symbolic_scope.
 
 Definition copiable (ty : LLBC_type) := True.
 
@@ -199,7 +199,7 @@ Variant eval_operand : operand -> state -> (value * state) -> Prop :=
 | E_Move S (p : place) pi (Heval : S |-{p} p =>^{Mov} pi)
     (move_no_loan : not_contains_loan (S.[pi])) (move_no_bot : not_contains_bot (S.[pi])) :
     S |-{op} Move p => (S.[pi], S.[pi <- bot])
-where "S  |-{op}  op  =>  r" := (eval_operand op S r) : llbc_sharp_scope.
+where "S  |-{op}  op  =>  r" := (eval_operand op S r) : symbolic_scope.
 
 Variant eval_binary_op : BinOp -> value -> value -> value -> Prop :=
   | E_Add_int_int m n :
@@ -236,7 +236,7 @@ Variant eval_rvalue : rvalue -> state -> (value * state) -> Prop :=
       (fresh_l : is_fresh l S)
       (Htype : is_of_type ty (S.[pi])) :
       S |-{rv} (&mut p) => (borrow^m(l, S.[pi]), S.[pi <- loan^m(ty, l)])
-where "S  |-{rv}  rv  =>  r" := (eval_rvalue rv S r) : llbc_sharp_scope.
+where "S  |-{rv}  rv  =>  r" := (eval_rvalue rv S r) : symbolic_scope.
 
 (* Note: we use the variable names i' and j' instead of i and j that are used for le_state_base.
  * We are also using the name A' instead of A, B or C for the region abstractions.
@@ -342,4 +342,4 @@ Inductive eval_stmt : statement -> state -> branching_state -> Prop :=
   | Consequence_Postcondition s S Bl Br
       (Heval : S |-# s ~> Bl) (Hweaken : le_branching Bl Br) :
       S |-# s ~> Br
-where "S |-# stmt ~> B" := (eval_stmt stmt S B) : llbc_sharp_scope.
+where "S |-# stmt ~> B" := (eval_stmt stmt S B) : symbolic_scope.

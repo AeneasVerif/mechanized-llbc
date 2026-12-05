@@ -122,7 +122,7 @@ Instance decidable_is_mut_borrow v : Decision (is_mut_borrow v).
 Proof. destruct v; first [left; easy | right; easy]. Defined.
 
 Instance decide_is_fresh l S : Decision (is_fresh l S).
-Proof. apply decidable_not_state_contains. unfold get_loan_id. solve_decision. Defined.
+Proof. apply decidable_not_state_contains. unfold is_loan_id. solve_decision. Defined.
 
 Fixpoint compute_copy_val v :=
   match v with

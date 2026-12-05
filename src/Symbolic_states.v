@@ -292,19 +292,18 @@ Proof.
   - cbn. rewrite get_at_box_loc. intros [? [=] ].
 Qed.
 
-Declare Scope llbc_sharp_scope.
-Delimit Scope llbc_sharp_scope with llbc_sharp.
+Declare Scope symbolic_scope.
+Delimit Scope symbolic_scope with symbolic.
 
-(* Notation "'bot'" := VBottom: llbc_sharp_scope. *)
-Notation "'loan^m' ( ty , l )" := (VMutLoan ty l) : llbc_sharp_scope.
-Notation "'borrow^m' ( l  , v )" := (VMutBorrow l v) : llbc_sharp_scope.
+Notation "'loan^m' ( ty , l )" := (VMutLoan ty l) : symbolic_scope.
+Notation "'borrow^m' ( l  , v )" := (VMutBorrow l v) : symbolic_scope.
 
-Notation "'nbot'" := NBottom: llbc_sharp_scope.
-Notation "'nloan^m' ( ty , l )" := (NMutLoan ty l) : llbc_sharp_scope.
-Notation "'nborrow^m' ( l )" := (NMutBorrow l) : llbc_sharp_scope.
+Notation "'nbot'" := NBottom: symbolic_scope.
+Notation "'nloan^m' ( ty , l )" := (NMutLoan ty l) : symbolic_scope.
+Notation "'nborrow^m' ( l )" := (NMutBorrow l) : symbolic_scope.
 
-(* Bind Scope llbc_sharp_scope with value. *)
-Open Scope llbc_sharp_scope.
+(* Bind Scope symbolic_scope with value. *)
+Open Scope symbolic_scope.
 
 (** Definitions of LLBC## operations. *)
 Variant is_loan : nodes -> Prop :=
@@ -326,10 +325,9 @@ Hint Unfold not_contains_borrow : spath.
 Hint Extern 0 (is_borrow (get_node borrow^m(_, _))) => constructor : spath.
 Hint Extern 0 (~is_borrow _) => intro; easy : spath.
 
-Definition not_contains_bot v :=
-  (not_value_contains (fun c => c = nbot) v).
+Definition not_contains_bot v := (not_value_contains (eq nbot) v).
 Hint Unfold not_contains_bot : spath.
-Hint Extern 0 (_ <> nbot) => discriminate : spath.
+Hint Extern 0 (nbot <> _) => discriminate : spath.
 
 Lemma not_contains_bot_valid S sp : not_contains_bot (S.[sp]) -> valid_spath S sp.
 Proof.
@@ -1744,7 +1742,7 @@ Qed.
  * that the invalid value [bot] is of any type. For the moment, there is no reason to do that.
  * *)
 Lemma is_of_type_does_not_contain_bot ty v :
-  is_of_type ty v -> not_value_contains (fun c => c = nbot) v.
+  is_of_type ty v -> not_value_contains (eq nbot) v.
 Proof. destruct v; inversion 1; now apply not_value_contains_zeroary. Qed.
 Hint Resolve is_of_type_does_not_contain_bot : spath.
 

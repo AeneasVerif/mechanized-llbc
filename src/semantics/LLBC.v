@@ -239,16 +239,13 @@ Definition not_contains_loan := not_value_contains is_loan.
 Hint Unfold not_contains_loan : spath.
 Hint Extern 0 (~is_loan _) => intro; easy : spath.
 
-Definition not_contains_bot v :=
-  (not_value_contains (fun c => c = nbot) v).
+Definition not_contains_bot v := (not_value_contains (eq nbot) v).
 Hint Unfold not_contains_bot : spath.
-Hint Extern 0 (_ <> nbot) => discriminate : spath.
+Hint Extern 0 (nbot <> _) => discriminate : spath.
 
 Variant is_mut_borrow : nodes -> Prop :=
 | IsMutBorrow_MutBorrow l : is_mut_borrow (nborrow^m(l)).
 Notation not_contains_outer_loan := (not_contains_outer is_mut_borrow is_loan).
-
-Lemma loan_is_not_bot x : is_loan x -> x <> nbot. Proof. intros [ ]; discriminate. Qed.
 
 Inductive copy_val : value -> value -> Prop :=
 | Copy_val_int (n : nat) : copy_val (VInt n) (VInt n)
@@ -259,9 +256,9 @@ Variant eval_operand : operand -> state -> (value * state) -> Prop :=
 | E_IntConst S n : S |-{op} Const (IntConst n) => (VInt n, S)
 | E_BoolConst S b : S |-{op} Const (BoolConst b) => (VBool b, S)
 | E_Copy S (p : place) pi v
-    (Heval_place : eval_place S Imm p pi) (Hcopy_val : copy_val (S.[pi]) v) :
+    (Heval_place : S |-{p} p =>^{Imm} pi) (Hcopy_val : copy_val (S.[pi]) v) :
     S |-{op} Copy p => (v, S)
-| E_Move S (p : place) pi : eval_place S Mov p pi ->
+| E_Move S (p : place) pi : S |-{p} p =>^{Mov} pi ->
     not_contains_loan (S.[pi]) -> not_contains_bot (S.[pi]) ->
     S |-{op} Move p => (S.[pi], S.[pi <- bot])
 where "S |-{op} op => r" := (eval_operand op S r).
@@ -273,7 +270,8 @@ Definition get_loan_id c :=
   | _ => None
   end.
 
-Global Notation is_fresh l S := (not_state_contains (fun c => get_loan_id c = Some l) S).
+Definition is_loan_id l c := get_loan_id c = Some l.
+Global Notation is_fresh l S := (not_state_contains (is_loan_id l) S).
 
 Variant eval_binary_op : BinOp -> value -> value -> value -> Prop :=
   | E_Add m n :

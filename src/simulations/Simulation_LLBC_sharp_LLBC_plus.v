@@ -2,8 +2,7 @@ From stdpp Require Import pmap.
 Require Import base SimulationUtils PathToSubtree lang.
 Require Import Symbolic_states Symbolic_relations LLBC_plus LLBC_sharp Simulation_LLBC_plus.
 
-Local Open Scope llbc_sharp_scope.
-Local Open Scope llbc_plus_scope.
+Local Open Scope symbolic_scope.
 
 Lemma simulation_LLBC_plus_LLBC_sharp n s :
   forward_simulation eq le_branching (LLBC_sharp.eval_stmt s) (LLBC_plus.eval_stmt n s).

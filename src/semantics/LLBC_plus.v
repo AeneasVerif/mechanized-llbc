@@ -4,9 +4,6 @@ From stdpp Require Import fin_maps.
 Require Import base lang Symbolic_states.
 Require Import LLBC_sharp.
 
-Declare Scope llbc_plus_scope.
-Delimit Scope llbc_plus_scope with llbc_plus.
-
 Inductive eval_stmt : nat -> statement -> state -> branching_state -> Prop :=
   | E_Step_Zero s S : S |-{stmt} s ~>{0} empty
   | E_Nop n S : S |-{stmt} Nop ~>{1 + n} {[rUnit := S]}
@@ -57,4 +54,4 @@ Inductive eval_stmt : nat -> statement -> state -> branching_state -> Prop :=
       (Heval2 : S1 |-{stmt} (LOOP {{ body }}) ~>{n} B2)
       (His_join : is_join (end_loop B1) B2 Bend) :
       S |-{stmt} (LOOP {{ body }}) ~>{1 + n} Bend
-where "S |-{stmt} stmt ~>{ n } B" := (eval_stmt n stmt S B) : llbc_plus_scope.
+where "S |-{stmt} stmt ~>{ n } B" := (eval_stmt n stmt S B) : symbolic_scope.

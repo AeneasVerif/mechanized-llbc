@@ -2802,3 +2802,27 @@ Proof.
   intros S sp vset ; split ; intros Hget_map ;
   rewrite get_map_alter in *; rewrite lookup_alter_None in * ; auto.
 Qed.
+
+(** Automation for proof of similarities between semantics. *)
+Hint Resolve sget_sim : spath.
+Hint Resolve sset_sim : spath.
+Hint Extern 5 (value_similar _ _) => constructor : spath.
+Hint Resolve not_value_contains_sim_r : spath.
+Hint Resolve not_state_contains_sim_r : spath.
+Hint Resolve not_contains_outer_sim_r : spath.
+Hint Resolve no_ancestor_sim_r : spath.
+Hint Resolve fresh_anon_sim_r : spath.
+
+(** If [Sl] and [Sh] are similar, turns a hypothesis of the form
+   [get_node (Sh.[p]) = nh] into [get_node (Sl.[p]) = nl]. *)
+Ltac get_node_similar :=
+  let nodes_sim := fresh "nodes_sim" in
+  lazymatch goal with
+  | Hsim: state_similar ?Sl ?Sh, H : get_node (?Sh.[?p]) = ?nh |- _ =>
+      eapply get_node_similar in H; [ | exact Hsim];
+      destruct H as (nl & H & nodes_sim);
+      inversion nodes_sim;
+      lazymatch goal with eq_nodes : _ = nl |- _ => rewrite <-eq_nodes in H end;
+      (** Clear the mess introduced by inversion. *)
+      subst; clear nodes_sim
+  end.
