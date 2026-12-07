@@ -2392,6 +2392,16 @@ Section ValueSim.
       eapply sget_sim, value_similar_spec in Hsim as (? & _). eassumption.
   Qed.
 
+  Lemma at_most_one_node_sim_r S0 S1 n0 n1 :
+    state_similar S0 S1 -> (forall n, node_similar n0 n -> n = n1) ->
+    at_most_one_node n1 S1 -> at_most_one_node n0 S0.
+  Proof.
+    intros Hsim Hnode G p q.
+    pose proof (sget_sim _ _ p Hsim) as (? & _)%value_similar_spec.
+    pose proof (sget_sim _ _ q Hsim) as (? & _)%value_similar_spec.
+    intros get_p get_q. rewrite get_p, get_q in * |-. eapply G; eauto.
+  Qed.
+
   Lemma no_ancestor_sim_r S0 S1 p (P0 : node0 -> Prop) (P1 : node1 -> Prop) :
     state_similar S0 S1 -> no_ancestor P1 S1 p ->
     (forall n0 n1, node_similar n0 n1 -> P0 n0 -> P1 n1) ->

@@ -494,11 +494,11 @@ Proof.
 Qed.
 
 (* TODO: move in base.v *)
-Inductive well_formed_state_value : value * state -> Prop :=
+Variant well_formed_state_value : value * state -> Prop :=
   | WF_vS v S (WF : forall a, fresh_anon S a -> well_formed (S,, a |-> v)) :
       well_formed_state_value (v, S).
 
-Inductive well_formed_alt_state_value : value * state -> loan_id -> Prop :=
+Variant well_formed_alt_state_value : value * state -> loan_id -> Prop :=
   | WF_alt_vS v S l (WF : forall a, fresh_anon S a -> well_formed_alt (S,, a |-> v) l) :
       well_formed_alt_state_value (v, S) l.
 
@@ -665,15 +665,12 @@ Proof.
 Qed.
 
 Lemma well_formed_state_value_implies_well_formed_state v S :
-  not_contains_loc v -> well_formed_state_value (v, S) -> well_formed S.
+  well_formed_state_value (v, S) -> well_formed S.
 Proof.
   rewrite well_formedness_state_value_equiv, well_formedness_equiv.
-  intros no_loc WF l.
-  specialize (WF l). inversion WF as [? ? ? WF'].
+  intros WF l. specialize (WF l). inversion WF as [? ? ? WF'].
   destruct (exists_fresh_anon S) as (a & a_fresh).
   destruct (WF' a a_fresh). autorewrite with weight in * |-.
-  apply not_value_contains_weight with (weight := indicator (nloc(l))) in no_loc;
-    [ | intros ? <-%indicator_non_zero; constructor].
   split; weight_inequality.
 Qed.
 
@@ -693,8 +690,7 @@ Corollary operand_preserves_well_formedness' op S v S' :
 Proof.
   intros eval_op WF. eapply operand_preserves_well_formedness in WF; [ | eassumption].
   inversion WF.
-  eapply well_formed_state_value_implies_well_formed_state; [ | eassumption].
-  apply eval_operand_no_loc in eval_op. exact eval_op.
+  eapply well_formed_state_value_implies_well_formed_state. eassumption.
 Qed.
 
 Lemma rvalue_preserves_well_formedness rv S vS :
@@ -1047,12 +1043,10 @@ Proof.
     eapply rvalue_preserves_well_formedness; eassumption.
   - intros r S'' -> ?.
     apply operand_preserves_well_formedness in eval_cond; [ | assumption].
-    apply well_formed_state_value_implies_well_formed_state in eval_cond; [ | not_contains].
-    eauto.
+    apply well_formed_state_value_implies_well_formed_state in eval_cond. eauto.
   - intros r S'' -> ?.
     apply operand_preserves_well_formedness in eval_cond; [ | assumption].
-    apply well_formed_state_value_implies_well_formed_state in eval_cond; [ | not_contains].
-    eauto.
+    apply well_formed_state_value_implies_well_formed_state in eval_cond. eauto.
   - intros r S -> ?. eauto using reorgs_preserve_well_formedness.
   - intros ? ? [=<- <-]. eauto.
 Qed.
@@ -1094,14 +1088,14 @@ Proof.
     destruct (Hstore _ le_vSl_vS') as (Sl'' & le_Sl'' & store_vSl').
     execution_step. { eapply E_Assign; eassumption. } constructor. assumption.
   - eapply operand_preserves_well_formedness in WF_Sr; [ | exact eval_cond].
-    apply well_formed_state_value_implies_well_formed_state in WF_Sr; [ | not_contains].
+    apply well_formed_state_value_implies_well_formed_state in WF_Sr.
     apply operand_preserves_HLPL_plus_rel in eval_cond. specialize (eval_cond _ Hle).
     destruct eval_cond as ((? & S1_l) & Hle_1 & eval_cond).
     apply le_val_state_bool in Hle_1. destruct Hle_1 as (-> & Hle_1).
     edestruct IHHeval as (Rl & Hle_2 & ?); [eassumption.. | ].
     execution_step. { eapply E_IfThenElse_T; eassumption. } assumption.
   - eapply operand_preserves_well_formedness in WF_Sr; [ | exact eval_cond].
-    apply well_formed_state_value_implies_well_formed_state in WF_Sr; [ | not_contains].
+    apply well_formed_state_value_implies_well_formed_state in WF_Sr.
     apply operand_preserves_HLPL_plus_rel in eval_cond. specialize (eval_cond _ Hle).
     destruct eval_cond as ((? & S1_l) & Hle_1 & eval_cond).
     apply le_val_state_bool in Hle_1. destruct Hle_1 as (-> & Hle_1).
