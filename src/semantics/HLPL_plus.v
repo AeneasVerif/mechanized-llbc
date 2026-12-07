@@ -292,10 +292,9 @@ Definition not_contains_loc := not_value_contains is_loc.
 Hint Unfold not_contains_loc : spath.
 Hint Extern 0 (~is_loc _) => intro; easy : spath.
 
-Definition not_contains_bot v :=
-  (not_value_contains (fun c => c = nbot) v).
+Definition not_contains_bot v := (not_value_contains (eq nbot) v).
 Hint Unfold not_contains_bot : spath.
-Hint Extern 0 (_ <> nbot) => discriminate : spath.
+Hint Extern 0 (nbot <> _) => discriminate : spath.
 
 Variant is_mut_borrow : nodes -> Prop :=
 | IsMutBorrow_MutBorrow l : is_mut_borrow (nborrow^m(l)).
@@ -319,16 +318,17 @@ Definition get_loan_id c :=
   | _ => None
   end.
 
-Notation is_fresh l S := (not_state_contains (fun c => get_loan_id c = Some l) S).
+Definition is_loan_id l c := get_loan_id c = Some l.
+Global Notation is_fresh l S := (not_state_contains (is_loan_id l) S).
 
 Lemma is_fresh_loan_id_neq (S : state) l0 l1 (p : spath) :
-  get_loan_id (get_node (S.[p])) = Some l0 -> is_fresh l1 S -> l0 <> l1.
+  is_loan_id l0 (get_node (S.[p])) -> is_fresh l1 S -> l0 <> l1.
 Proof.
   intros get_p Hfresh <-. eapply Hfresh; [ | exact get_p].
   apply get_not_bot_valid_spath. intro H. rewrite H in get_p. inversion get_p.
 Qed.
 
-Hint Extern 0 (get_loan_id _ <> Some ?l) =>
+Hint Extern 0 (~is_loan_id ?l _) =>
   lazymatch goal with
   | Hfresh : is_fresh ?l ?S, get_p : get_node (?S.[?p]) = ?v |- _ =>
       injection;

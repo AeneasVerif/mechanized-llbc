@@ -213,7 +213,7 @@ Definition eval_place S perm (p : place) pi :=
   is_Some (get_at_accessor S (Acc_var (fst (fst p))))  /\
   eval_path S perm (snd (fst p)) (Acc_var (fst (fst p)), []) pi.
 
-Global Notation "S  |-{p}  p =>^{ perm } pi" := (eval_place S perm p pi) (at level 50).
+Global Notation "S  |-{p}  p =>^{ perm } pi" := (eval_place S perm p pi) (at level 50) : llbc_scope.
 
 Lemma eval_proj_valid S perm proj q r (H : eval_proj S perm proj q r) : valid_spath S r.
 Proof.
@@ -231,6 +231,13 @@ Proof.
   - assumption.
   - apply IHeval_q_r. eapply eval_proj_valid. eassumption.
 Qed.
+
+Lemma eval_place_valid S p perm pi (H : S |-{p} p =>^{perm} pi) : valid_spath S pi.
+Proof.
+  destruct H as ((v & ?) & ?). eapply eval_path_valid; [ | eassumption].
+  eexists. split; [eassumption | constructor].
+Qed.
+Hint Resolve eval_place_valid : spath.
 
 Variant is_loan : nodes -> Prop :=
 | IsLoan_MutLoan l : is_loan (nloan^m(l)).
@@ -258,10 +265,10 @@ Variant eval_operand : operand -> state -> (value * state) -> Prop :=
 | E_Copy S (p : place) pi v
     (Heval_place : S |-{p} p =>^{Imm} pi) (Hcopy_val : copy_val (S.[pi]) v) :
     S |-{op} Copy p => (v, S)
-| E_Move S (p : place) pi : S |-{p} p =>^{Mov} pi ->
+| E_Move S (p : place) pi (Heval_place : S |-{p} p =>^{Mov} pi) :
     not_contains_loan (S.[pi]) -> not_contains_bot (S.[pi]) ->
     S |-{op} Move p => (S.[pi], S.[pi <- bot])
-where "S |-{op} op => r" := (eval_operand op S r).
+where "S |-{op} op => r" := (eval_operand op S r) : llbc_scope.
 
 Definition get_loan_id c :=
   match c with
@@ -283,15 +290,15 @@ Variant eval_binary_op : BinOp -> value -> value -> value -> Prop :=
 Variant eval_rvalue : rvalue -> state -> (value * state) -> Prop :=
   | E_Use op S vS' (Heval_op : S |-{op} op => vS') : S |-{rv} (Use op) => vS'
   (* For the moment, the only operation is the natural sum. *)
-  | E_BinOp S S' S'' binop op_l op_r vl vr w :
-      (S |-{op} op_l => (vl, S')) ->
-      (S' |-{op} op_r => (vr, S'')) ->
-      eval_binary_op binop vl vr w ->
+  | E_BinOp S S' S'' binop op_l op_r vl vr w
+      (eval_op_0 : S |-{op} op_l => (vl, S'))
+      (eval_op_1 : S' |-{op} op_r => (vr, S''))
+      (Hbinop : eval_binary_op binop vl vr w) :
       S |-{rv} (BinaryOp binop op_l op_r) => (w, S'')
-  | E_MutBorrow S p pi l : S |-{p} p =>^{Mut} pi ->
+  | E_MutBorrow S p pi l (Heval_place : S |-{p} p =>^{Mut} pi) :
       not_contains_loan (S.[pi]) -> not_contains_bot (S.[pi]) -> is_fresh l S ->
       S |-{rv} (&mut p) => (borrow^m(l, S.[pi]), S.[pi <- loan^m(l)])
-where "S |-{rv} rv => r" := (eval_rvalue rv S r).
+where "S |-{rv} rv => r" := (eval_rvalue rv S r) : llbc_scope.
 
 Notation not_in_borrow := (no_ancestor is_mut_borrow).
 
@@ -302,13 +309,14 @@ Inductive reorg : state -> state -> Prop :=
     reorg S (S.[p <- (S.[q +++ [0] ])].[q <- bot])
 .
 
-(* This operation realizes the second half of an assignment p <- rv, once the rvalue v has been
- * evaluated to a pair (v, S). *)
+(** This operation realizes the second half of an assignment << p <- rv >>, once the rvalue v has
+   been evaluated to a pair [(v, S)]. *)
 Variant store (p : place) : value * state -> state -> Prop :=
 | Store v S (sp : spath) (a : anon)
   (eval_p : S |-{p} p =>^{Mut} sp)
-  (no_outer_loan : not_contains_outer_loan (S.[sp])) :
-  fresh_anon S a -> store p (v, S) (S.[sp <- v],, a |-> S.[sp])
+  (no_outer_loan : not_contains_outer_loan (S.[sp]))
+  (fresh_a : fresh_anon S a) :
+  store p (v, S) (S.[sp <- v],, a |-> S.[sp])
 .
 
 Inductive eval_stmt : nat -> statement -> state -> option (flow_token * state) -> Prop :=

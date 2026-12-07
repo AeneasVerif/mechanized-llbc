@@ -16,6 +16,7 @@ src/semantics/PL.v
 src/simulations/SimulationUtils.v
 src/simulations/Symbolic_relations.v
 src/simulations/Simulation_HLPL_plus.v
+src/simulations/Simulation_HLPL_plus_LLBC.v
 src/simulations/Stability_LLBC.v
 src/simulations/Simulation_LLBC_plus.v
 src/simulations/Simulation_LLBC_sharp_LLBC_plus.v
