@@ -27,6 +27,12 @@ Inductive type :=
 | TRef (t : type)
 | TTuple (tl : list type).
 
+Declare Scope rtype_scope.
+Notation "'t[' ']'" := (TTuple []) : rtype_scope.
+Notation "'t[' x ']'" := (TTuple (cons x nil)) : rtype_scope.
+Notation "'t[' x ; y ; .. ; z ']'" :=
+  (TTuple (cons x (cons y .. (cons z nil) ..))) : rtype_scope.
+
 Definition type_eq_dec : EqDecision type.
 Proof.
   intros t. induction t as [| | t IHt | tl IH]; intros [| | t' | tl'];
@@ -54,27 +60,7 @@ Inductive operand :=
 | Const (c : const)
 | Move (p : place)
 | Copy (p : place)
-| Tuple (opl : list operand).
-
-Lemma operand_ind' (P : operand -> Prop)
-  (Hconst : forall c, P (Const c))
-  (Hmove  : forall p, P (Move p))
-  (Hcopy  : forall p, P (Copy p))
-  (Htuple : forall opl, Forall P opl -> P (Tuple opl)) :
-  forall op, P op.
-Proof.
-  fix IH 1.
-  intros [c | p | p | opl].
-  - apply Hconst.
-  - apply Hmove.
-  - apply Hcopy.
-  - apply Htuple.
-    induction opl as [| op opl IHl].
-    + constructor.
-    + constructor.
-      * apply IH.
-      * exact IHl.
-Qed.
+.
 
 Variant BinOp :=
 | BAdd
@@ -83,7 +69,8 @@ Variant BinOp :=
 Variant rvalue :=
 | Use (op : operand)
 | BinaryOp (b : BinOp) (op_l : operand) (op_r : operand)
-| BorrowMut (p : place).
+| BorrowMut (p : place)
+| Tuple (opl : list operand).
 
 Inductive statement :=
 | Nop

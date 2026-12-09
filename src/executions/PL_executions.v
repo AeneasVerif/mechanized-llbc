@@ -1,6 +1,6 @@
 From chamois Require Import Memdata Memtype Memory Integers.
 From rustc.semantics Require Import PL.
-From rustc.semantics Require Import HLPL_No_Anon.
+From rustc.semantics Require Import HLPL.
 From rustc Require Import lang.
 From chamois Require Import Maps.
 From Stdlib Require Import ZArith.

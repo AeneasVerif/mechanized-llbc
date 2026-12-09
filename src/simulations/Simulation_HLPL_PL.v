@@ -2169,14 +2169,6 @@ Fixpoint op_get_type (op : operand) :=
   | Const (BoolConst _) => TBool
   | Move p => p.2
   | Copy p => p.2
-  | Tuple opl =>
-      TTuple
-        ((fix go opl :=
-            match opl with
-            | [] => [] 
-            | op :: opl' =>
-                (op_get_type op) :: (go opl')
-            end) opl)
   end.
 
 Definition rv_get_type rv :=
@@ -2185,6 +2177,14 @@ Definition rv_get_type rv :=
   | BinaryOp BAdd _ _ => TInt
   | BinaryOp BLe _ _ => TBool
   | BorrowMut p => p.2
+  | Tuple opl =>
+      TTuple
+        ((fix go opl :=
+            match opl with
+            | [] => [] 
+            | op :: opl' =>
+                (op_get_type op) :: (go opl')
+            end) opl)
   end.
 
 Fixpoint check_type_of_val v t :=
@@ -2206,7 +2206,7 @@ Fixpoint check_type_of_val v t :=
   | _, _ => false
   end.
 
-Fixpoint WellTypedOperand S bo op  :=
+Definition WellTypedOperand S bo op  :=
   match op with
   | Const _ => True
   | Move p =>
@@ -2217,13 +2217,6 @@ Fixpoint WellTypedOperand S bo op  :=
       forall sp,
         S |-{p} p => sp ->
            eval_type bo S sp p.2
-  | Tuple opl => 
-      (fix go (opl : list operand) : Prop :=
-         match opl with
-         | [] => True
-         | op :: opl' => WellTypedOperand S bo op /\ go opl'
-         end
-      ) opl
   end.
 
 Definition WellTypedRValue S bo rv :=
@@ -2238,6 +2231,13 @@ Definition WellTypedRValue S bo rv :=
         TBool = op_get_type op_l /\ TBool = op_get_type op_r
   | BorrowMut p =>
       exists t', p.2 = TRef t' /\ forall sp, S |-{p} p => sp -> eval_type bo S sp t'
+  | Tuple opl => 
+      (fix go (opl : list operand) : Prop :=
+         match opl with
+         | [] => True
+         | op :: opl' => WellTypedOperand S bo op /\ go opl'
+         end
+      ) opl
   end.
 
 Fixpoint WellTypedStmt S bo stmt :=
@@ -2798,21 +2798,18 @@ Qed.
 
 Lemma eval_operand_preserves_eval_place : 
   forall S vS' p sp op,
-    vS'.2 |-{p} p => sp -> S |-{op} op => vS' -> S |-{p} p => sp with
-eval_tuple_preserves_eval_place :
+    vS'.2 |-{p} p => sp -> S |-{op} op => vS' -> S |-{p} p => sp.
+Proof.
+  intros * eval_p eval_op. inversion eval_op ; subst ; auto.
+  apply eval_place_write_bot with (sp' := pi) ; auto.
+Qed.
+  
+Lemma eval_tuple_preserves_eval_place :
   forall S vlS' p sp opl,
     vlS'.2 |-{p} p => sp -> HLPL.eval_tuple opl S vlS' -> S |-{p} p => sp.
-Proof.
-  {
-    intros * eval_p eval_op. inversion eval_op ; subst ; auto.
-    - apply eval_place_write_bot with (sp' := pi) ; auto.
-    - apply (eval_tuple_preserves_eval_place _ _ _ _ _ eval_p H).
-  }
-  {
-    intros * eval_p eval_op. induction eval_op.
-    - cbn in eval_p. exact eval_p.
-    - apply (eval_operand_preserves_eval_place _ _ _ _ _ (IHeval_op eval_p) Hop).
-  }
+  intros * eval_p eval_op. induction eval_op.
+  - cbn in eval_p. exact eval_p.
+  - apply (eval_operand_preserves_eval_place _ _ _ _ _ (IHeval_op eval_p) Hop).
 Qed.
 
 Lemma eval_rvalue_preserves_eval_place : 
@@ -2826,6 +2823,7 @@ Proof.
   - eapply eval_operand_preserves_eval_place in eval_op_0 ; eauto.
     eapply eval_operand_preserves_eval_place in eval_op_1 ; eauto.
   - eexists ; eapply eval_place_write_loc ; eauto.
+  - apply (eval_tuple_preserves_eval_place _ _ _ _ _ eval_p) in H0. exists sp. assumption.
 Qed.
 
 Lemma addr_spath_equiv_add_loc :
@@ -2858,7 +2856,7 @@ Lemma add_loc_welltyped_operand :
     WellTypedOperand S bo op ->
     WellTypedOperand (S.[sp <- loc (l, S.[sp])]) bo op.
 Proof.
-  intros * fresh WTO. induction op using operand_ind' ; auto ; simpl in *.
+  intros * fresh WTO. destruct op ; auto ; simpl in *.
   - intros * eval_p.
     apply eval_place_valid in eval_p as valid_sp.
     apply eval_place_write_loc in eval_p ; auto. specialize (WTO _ eval_p).
@@ -2869,11 +2867,6 @@ Proof.
     apply eval_place_write_loc in eval_p ; auto. specialize (WTO _ eval_p).
     apply addr_spath_equiv_eval_type in WTO as (addr & equiv).
     eapply addr_spath_equiv_eval_type, ex_intro, addr_spath_equiv_add_loc ; eauto.
-  - induction opl.
-    * apply I.
-    * destruct WTO as (WTO & WTOl). inversion H ; subst. split.
-      ** auto.
-      ** apply IHopl ; auto.
 Qed.
 
 Lemma remove_loc_welltyped_operand :
@@ -2884,70 +2877,59 @@ Lemma remove_loc_welltyped_operand :
     WellTypedOperand (S.[sp <- S.[ sp +++ [ 0%nat ] ] ]) bo op.
 Proof.
   intros * not_contains node WTO.
-  induction op using operand_ind' ; auto ; cbn in * ; intros.
+  destruct op ; auto ; cbn in * ; intros.
   - apply eval_place_valid in H as vsp.
     apply eval_type_remove_loc with (l := l) ; cbn ; auto.
     apply WTO, eval_place_end_loc with (l := l) ; auto.
   - apply eval_place_valid in H as vsp.
     apply eval_type_remove_loc with (l := l) ; cbn ; auto.
     apply WTO, eval_place_end_loc with (l := l) ; auto.
-  - induction opl ; auto.
-    destruct WTO as (WTO & WTOl). inversion H ; subst.
-    apply H2 in WTO. apply (IHopl H3) in WTOl. split ; auto.
 Qed.
 
 Lemma eval_operand_preserves_valid_spath :
   forall S vS' sp op,
     S |-{op} op => vS' ->
     valid_spath vS'.2 sp ->
-    valid_spath S sp with
-eval_tuple_preserves_valid_spath :
+    valid_spath S sp.
+Proof.                    
+  intros * eval_op vsp.
+  inversion eval_op ; subst ; auto. eapply valid_spath_write_bot ; eauto.
+Qed.
+ 
+Lemma eval_tuple_preserves_valid_spath :
   forall S vlS' sp opl,
     HLPL.eval_tuple opl S vlS' ->
     valid_spath (vlS'.2) sp ->
     valid_spath S sp.
-Proof.                    
-  {
-    intros * eval_op vsp.
-    induction eval_op ; auto.
-    - eapply valid_spath_write_bot ; eauto.
-    - cbn in vsp. 
-      eapply eval_tuple_preserves_valid_spath ; eauto.
-  }
-  {
-    intros * eval_tuple. induction eval_tuple ; intros vsp.
-    - exact vsp.
-    - cbn in *. eapply (eval_operand_preserves_valid_spath) in Hop ; eauto.
-  }
-  Qed.
+Proof.
+  intros * eval_tuple. induction eval_tuple ; intros vsp.
+  - exact vsp.
+  - cbn in *. eapply (eval_operand_preserves_valid_spath) in Hop ; eauto.
+Qed.
 
 Lemma eval_operand_preserves_eval_type :
   forall bo S vS' sp t op,
     S |-{op} op => vS' ->
     eval_type bo S sp t ->
     valid_spath vS'.2 sp ->
-    eval_type bo vS'.2 sp t with
-eval_tuple_preserves_eval_type :
+    eval_type bo vS'.2 sp t.
+Proof.                    
+  intros * eval_op. induction eval_op ; intros eval_type vsp ; auto.
+  apply eval_type_write_bot ; auto.
+Qed.
+
+Lemma eval_tuple_preserves_eval_type :
   forall bo S vlS' sp t opl,
     HLPL.eval_tuple opl S vlS' ->
     eval_type bo S sp t ->
     valid_spath vlS'.2 sp ->
     eval_type bo vlS'.2 sp t.
-Proof.                    
-  {
-    intros * eval_op. induction eval_op ; intros eval_type vsp ; auto.
-    - apply eval_type_write_bot ; auto.
-    - cbn in *. eapply eval_tuple_preserves_eval_type ; eauto.
-  }
-  {
-    intros * eval_op eval_type vsp. induction eval_op ; cbn in *.
-    - auto.
-    - apply IHeval_op ; auto. eapply eval_operand_preserves_eval_type ; eauto.
-      eapply eval_tuple_preserves_valid_spath ; eauto.
-  }
+Proof.
+  intros * eval_op eval_type vsp. induction eval_op ; cbn in *.
+  - auto.
+  - apply IHeval_op ; auto. eapply eval_operand_preserves_eval_type ; eauto.
+    eapply eval_tuple_preserves_valid_spath ; eauto.
 Qed.
-
-Axiom falso : False.
 
 Lemma welltyped_op_write_bot :
   forall bo S op sp,
@@ -2956,35 +2938,31 @@ Lemma welltyped_op_write_bot :
 Proof.
   pose proof eval_place_valid as eval_place_valid.
   pose proof eval_place_write_bot as eval_place_write_bot.
-  intros. induction op using operand_ind' ; cbn in * ; auto ; intros.
+  intros. destruct op ; cbn in * ; auto ; intros.
   - apply eval_type_write_bot ; eauto.
   - apply eval_type_write_bot ; eauto.
-  - induction opl ; auto. destruct H as (WTO & WTOl).
-    inversion H0 ; subst. apply H2 in WTO. apply IHopl in WTOl ; auto.
 Qed.
 
 Lemma eval_operand_preserves_welltyped_op :
   forall bo S vS' op op',
     S |-{op} op' => vS' ->
     WellTypedOperand S bo op ->
-    WellTypedOperand vS'.2 bo op with
-eval_tuple_preserves_welltyped_op :
+    WellTypedOperand vS'.2 bo op.
+Proof.                    
+  pose proof eval_place_valid as eval_place_valid.
+  pose proof eval_place_write_bot as eval_place_write_bot.
+  intros * eval_op. induction eval_op ; intros WTO ; auto.
+  eapply welltyped_op_write_bot. exact WTO.
+Qed.
+
+Lemma eval_tuple_preserves_welltyped_op :
   forall bo S vlS' op opl,
     HLPL.eval_tuple opl S vlS' ->
     WellTypedOperand S bo op ->
     WellTypedOperand vlS'.2 bo op.
-Proof.                    
-  {
-    pose proof eval_place_valid as eval_place_valid.
-    pose proof eval_place_write_bot as eval_place_write_bot.
-    intros * eval_op. induction eval_op ; intros WTO ; auto.
-    - eapply welltyped_op_write_bot. exact WTO.
-    - eapply eval_tuple_preserves_welltyped_op. exact H. exact WTO.
-  }
-  {
-    intros. induction H ; auto. cbn. apply IHeval_tuple.
-    eapply eval_operand_preserves_welltyped_op. exact Hop. exact H0.
-  }
+Proof.
+  intros. induction H ; auto. cbn. apply IHeval_tuple.
+  eapply eval_operand_preserves_welltyped_op. exact Hop. exact H0.
 Qed.
 
 Lemma eval_rvalue_preserves_welltyped_op :
@@ -3000,36 +2978,36 @@ Proof.
     replace S' with (v0, S').2 by reflexivity.
     eapply eval_operand_preserves_welltyped_op ; eauto.
   - apply add_loc_welltyped_operand ; auto.
+  - eapply eval_tuple_preserves_welltyped_op ; eauto.
 Qed.
 
 Lemma eval_operand_preserves_welltyped_rv :
   forall bo S vS' rv op,
     S |-{op} op => vS' ->
     WellTypedRValue S bo rv ->
-    WellTypedRValue vS'.2 bo rv with
-eval_operand_tuple_preserves_welltyped_rv :
+    WellTypedRValue vS'.2 bo rv.
+Proof.
+  intros * eval_op WTRV. destruct rv ; simpl in * ; auto.
+  - eapply eval_operand_preserves_welltyped_op ; eauto.
+  - destruct b ; destruct WTRV as (WTO_l & WTO_r & E & E') ; repeat split ; auto ;
+      eapply eval_operand_preserves_welltyped_op ; eauto.
+  - induction eval_op ; auto.
+    * destruct WTRV as (t' & Htype & Hplace_rec). exists t' ; split ; auto.
+      intros sp Hplace.
+      eapply eval_place_write_bot in Hplace as Hplace' ; eauto.
+      apply eval_type_write_bot ; auto. apply eval_place_valid with (p := p) ; auto.
+  - induction opl ; auto. destruct WTRV as (WTO & WTOl%IHopl). firstorder.
+    apply eval_operand_preserves_welltyped_op with (S := S) (op' := op) ; auto.
+Qed.
+
+Lemma eval_operand_tuple_preserves_welltyped_rv :
   forall bo S vlS' rv opl,
     HLPL.eval_tuple opl S vlS' ->
     WellTypedRValue S bo rv ->
     WellTypedRValue vlS'.2 bo rv.
 Proof.
-  {
-    intros * eval_op WTRV. destruct rv ; simpl in * ; auto.
-    - eapply eval_operand_preserves_welltyped_op ; eauto.
-    - destruct b ; destruct WTRV as (WTO_l & WTO_r & E & E') ; repeat split ; auto ;
-        eapply eval_operand_preserves_welltyped_op ; eauto.
-    - induction eval_op ; auto.
-      * destruct WTRV as (t' & Htype & Hplace_rec). exists t' ; split ; auto.
-        intros sp Hplace.
-        eapply eval_place_write_bot in Hplace as Hplace' ; eauto.
-        apply eval_type_write_bot ; auto. apply eval_place_valid with (p := p) ; auto.
-      * apply eval_operand_tuple_preserves_welltyped_rv
-          with (bo := bo) (rv := (BorrowMut p)) in H ; auto.
-  }
-  {
-    intros * eval_tuple WTRV. induction eval_tuple ; auto ; cbn.
-    eapply IHeval_tuple, eval_operand_preserves_welltyped_rv ; eauto.
-  }
+  intros * eval_tuple WTRV. induction eval_tuple ; auto ; cbn.
+  eapply IHeval_tuple, eval_operand_preserves_welltyped_rv ; eauto.
 Qed.
 
 Lemma eval_rvalue_preserves_welltyped_rv :
@@ -3063,6 +3041,12 @@ Proof.
       apply addr_spath_equiv_eval_type in Hplace_rec as (addr & equiv).
       apply addr_spath_equiv_eval_type.
       exists addr. apply addr_spath_equiv_add_loc ; auto.
+    + eapply eval_tuple_preserves_eval_type ; eauto.
+      * apply Hplace_rec. eapply eval_tuple_preserves_eval_place ; eauto.
+      * eapply eval_place_valid ; eauto.
+  - induction opl ; auto.
+    destruct WTRV as (WTRV & WTOl). apply IHopl in WTOl.
+    eapply eval_rvalue_preserves_welltyped_op in eval_rv ; eauto.
 Qed.
 
 Lemma reorg_preserves_welltyped_op :
@@ -3079,9 +3063,6 @@ Proof.
   - simpl in * ; intros. apply eval_type_write_bot.
     + eapply eval_place_valid ; eauto.
     + apply eval_place_write_bot in H0. eauto.
-  - simpl in * ; intros. induction opl ; auto. destruct WTO as (WTO & WTOl).
-    apply IHopl in WTOl. apply welltyped_op_write_bot with (sp := p) in WTO.
-    split ; assumption.
   - simpl in * ; intros. apply eval_type_remove_loc with (l := l) ; auto.
     + eapply eval_place_valid ; eauto.
     + eapply eval_place_reorg in reorg' as (sp' & eval_p') ; eauto. eapply WTO ; eauto.
@@ -3090,7 +3071,6 @@ Proof.
     + eapply eval_place_valid ; eauto.
     + eapply eval_place_reorg in reorg' as (sp' & eval_p') ; eauto. eapply WTO ; eauto.
       apply eval_place_end_loc with (l := l) ; auto.
-  - apply remove_loc_welltyped_operand with (l := l) ; auto.
 Qed.
 
 Lemma reorg_preserves_welltyped_rv :
@@ -3109,6 +3089,9 @@ Proof.
     apply eval_place_valid in eval_p as vsp.
     apply eval_place_valid in eval_p' as vsp'.
     apply eval_type_write_bot ; auto.
+  - simpl in * ; intros. induction opl ; auto. destruct WTRV as (WTRV & WTOl).
+    apply IHopl in WTOl. apply welltyped_op_write_bot with (sp := p) in WTRV.
+    split ; assumption.
   - apply remove_loc_welltyped_operand with (l := l) ; auto.
   - destruct b ; destruct WTRV as (WTO_l & WTO_r & type_l & type_r) ;
     repeat split ; auto ; apply remove_loc_welltyped_operand with (l := l) ; auto.
@@ -3116,6 +3099,9 @@ Proof.
     intros sp eval_p. apply eval_place_valid in eval_p as vsp.
     apply eval_type_remove_loc with (l := l) ; auto.
     apply H1. apply eval_place_end_loc with (l := l) ; auto.
+  - induction opl ; auto. 
+    destruct WTRV as (WTRV & WTOl%IHopl).
+    eapply reorg_preserves_welltyped_op in WTRV ; eauto.
 Qed.
 
 Lemma reorg_preserves_welltyped_stmt :
@@ -3248,12 +3234,49 @@ Lemma Op_Preserves_PL_HLPL_Rel :
       Spl |-{op-pl} op => bytes /\
       le_pl_hlpl blockof addrof Spl vS1.2 /\
       concr_hlpl_val addrof vS1.1 t bytes' /\
-      le_block bytes bytes' with 
-Opl_Preserves_PL_HLPL_Rel :
+      le_block bytes bytes'.
+Proof.
+  intros bo ao S Spl op t vS1 Hle HWTO Htype Heval.
+  pose proof Hle as Htemp ;
+    destruct Htemp as (Spl' & HComp & Hconcr & (Hle_env & Hle_mem)).
+  pose proof proj1 Hconcr as Hconcr_mem.
+  pose proof proj2 Hconcr as Hconcr_env.
+  induction Heval.
+  - exists (make_int64 n), (make_int64 n). simpl in * ; subst.
+    repeat split ; try constructor ; auto ; repeat constructor.
+  - exists (make_bool b), (make_bool b). simpl in * ; subst.
+    repeat split ; try constructor ; auto ; repeat constructor. reflexivity.
+  - specialize (HWTO _ Heval_place). simpl in * ; subst.
+    destruct (HLPL_PL_Read _ _ _ _ _ _ _ _ Hle Heval_place HWTO eq_refl)
+      as (bytes & bytes' & Hread & Hconcr_val & Hle_val).
+    exists bytes, bytes' ; repeat split ; simpl ; auto.
+    + econstructor ; eauto.
+    + apply (concr_val_equiv_concr_copy_val ao _ _ _ _ Hcopy_val) ; auto.
+  - simpl in Htype ; subst. cbn in HWTO.
+    specialize (HWTO _ H).
+    destruct (HLPL_PL_Read _ _ _ _ _ _ _ _ Hle H HWTO eq_refl)
+      as (bytes & bytes' & Hread & Hconcr_val & Hle_block).
+    exists bytes, bytes' ; repeat split ; auto.
+    + econstructor ; eauto.
+    + inversion Hread. simpl.
+      exists (Spl'.m.[ addr <- repeat Undef (sizeof p.2) : p.2]).
+      split ; [ idtac | split ] ; auto.
+      * apply sset_preserves_compatibility ; auto.
+        unfold not_contains_loc. not_contains.
+      * apply concr_state_write_at_addr ; auto ; [ apply Concr_bot ; auto | ].
+        eapply read_addr_spath_equiv_equiv ; eauto.
+      * etransitivity ; eauto.
+        eapply le_pl_write_at_addr_r ; eauto ; try reflexivity.
+        eapply le_pl_write_at_addr ; try constructor ; eauto .
+        apply le_block_poison. apply Forall2_length in Hle_block.
+        apply concr_val_size in Hconcr_val. congruence.
+Qed.
+
+Lemma Opl_Preserves_PL_HLPL_Rel :
   forall blockof addrof S Spl opl tl vlS1,
     le_pl_hlpl blockof addrof Spl S ->
-    WellTypedOperand S blockof (Tuple opl) ->
-    op_get_type (Tuple opl) = TTuple tl ->
+    WellTypedRValue S blockof (Tuple opl) ->
+    rv_get_type (Tuple opl) = TTuple tl ->
     HLPL.eval_tuple opl S vlS1 ->
     exists bytes bytes',
       eval_tuple opl Spl bytes /\
@@ -3261,68 +3284,25 @@ Opl_Preserves_PL_HLPL_Rel :
       concr_hlpl_val_tuple addrof vlS1.1 tl bytes' /\
       le_block bytes bytes'.
 Proof.
-  {
-    intros bo ao S Spl op t vS1 Hle HWTO Htype Heval.
-    pose proof Hle as Htemp ;
-      destruct Htemp as (Spl' & HComp & Hconcr & (Hle_env & Hle_mem)).
-    pose proof proj1 Hconcr as Hconcr_mem.
-    pose proof proj2 Hconcr as Hconcr_env.
-    induction Heval.
-    - exists (make_int64 n), (make_int64 n). simpl in * ; subst.
-      repeat split ; try constructor ; auto ; repeat constructor.
-    - exists (make_bool b), (make_bool b). simpl in * ; subst.
-      repeat split ; try constructor ; auto ; repeat constructor. reflexivity.
-    - specialize (HWTO _ Heval_place). simpl in * ; subst.
-      destruct (HLPL_PL_Read _ _ _ _ _ _ _ _ Hle Heval_place HWTO eq_refl)
-        as (bytes & bytes' & Hread & Hconcr_val & Hle_val).
-      exists bytes, bytes' ; repeat split ; simpl ; auto.
-      + econstructor ; eauto.
-      + apply (concr_val_equiv_concr_copy_val ao _ _ _ _ Hcopy_val) ; auto.
-    - simpl in Htype ; subst. cbn in HWTO.
-      specialize (HWTO _ H).
-      destruct (HLPL_PL_Read _ _ _ _ _ _ _ _ Hle H HWTO eq_refl)
-        as (bytes & bytes' & Hread & Hconcr_val & Hle_block).
-      exists bytes, bytes' ; repeat split ; auto.
-      + econstructor ; eauto.
-      + inversion Hread. simpl.
-        exists (Spl'.m.[ addr <- repeat Undef (sizeof p.2) : p.2]).
-        split ; [ idtac | split ] ; auto.
-        * apply sset_preserves_compatibility ; auto.
-          unfold not_contains_loc. not_contains.
-        * apply concr_state_write_at_addr ; auto ; [ apply Concr_bot ; auto | ].
-          eapply read_addr_spath_equiv_equiv ; eauto.
-        * etransitivity ; eauto.
-          eapply le_pl_write_at_addr_r ; eauto ; try reflexivity.
-          eapply le_pl_write_at_addr ; try constructor ; eauto .
-          apply le_block_poison. apply Forall2_length in Hle_block.
-          apply concr_val_size in Hconcr_val. congruence.
-    - cbn. eapply Opl_Preserves_PL_HLPL_Rel in H
-        as (bytes & bytes' & eval_tuple & le & concr_tuple & le_b) ; eauto.
-      exists bytes, bytes' ; repeat split ; auto.
-      * constructor ; auto.
-      * cbn in Htype. rewrite <- Htype. constructor. auto.
-  }
-  {
-    intros * Hle HWTO Htype Heval. generalize dependent tl.
-    induction Heval ; intros.
-    - destruct tl ; cbn in Htype ; try discriminate.
-      exists [], [] ; repeat split ; try constructor ; auto.
-    - destruct HWTO as (WTO & WTOl). cbn in Htype.
-      replace ((fix go (opl : list operand) : Prop := _) opl)
-        with (WellTypedOperand S blockof (Tuple opl)) in WTOl by reflexivity.
-      apply (eval_operand_preserves_welltyped_op _ _ _ _ _ Hop) in WTOl.
-      destruct tl ; cbn in Htype ; try discriminate.
-      injection Htype ; intros Htypel Htypeop.
-      destruct (Op_Preserves_PL_HLPL_Rel _ _ _ _ _ _ _ Hle WTO Htypeop Hop)
-                 as (bytes & bytes' & evalop_pl & le_state & concr_val & le_block).
-      specialize (IHHeval le_state WTOl tl). cbn in IHHeval. rewrite Htypel in IHHeval.
-      destruct (IHHeval eq_refl) as
-        (bytes0 & bytes0' & eval_tup & le_state' & concr_tuple & le_block0).
-      cbn. exists (bytes ++ bytes0), (bytes' ++ bytes0'). repeat split ; eauto.
-      * constructor ; auto.
-      * constructor ; auto.
-      * apply Forall2_app ; assumption.
-  }
+  intros * Hle WTRV Htype Heval. generalize dependent tl.
+  induction Heval ; intros.
+  - destruct tl ; cbn in Htype ; try discriminate.
+    exists [], [] ; repeat split ; try constructor ; auto.
+  - destruct WTRV as (WTO & WTOl). cbn in Htype.
+    replace ((fix go (opl : list operand) : Prop := _) opl)
+      with (WellTypedRValue S blockof (Tuple opl)) in WTOl by reflexivity.
+    apply (eval_operand_preserves_welltyped_rv _ _ _ _ _ Hop) in WTOl.
+    destruct tl ; cbn in Htype ; try discriminate.
+    injection Htype ; intros Htypel Htypeop.
+    destruct (Op_Preserves_PL_HLPL_Rel _ _ _ _ _ _ _ Hle WTO Htypeop Hop)
+      as (bytes & bytes' & evalop_pl & le_state & concr_val & le_block).
+    specialize (IHHeval le_state WTOl tl). cbn in IHHeval. rewrite Htypel in IHHeval.
+    destruct (IHHeval eq_refl) as
+      (bytes0 & bytes0' & eval_tup & le_state' & concr_tuple & le_block0).
+    cbn. exists (bytes ++ bytes0), (bytes' ++ bytes0'). repeat split ; eauto.
+    * constructor ; auto.
+    * constructor ; auto.
+    * apply Forall2_app ; assumption.
 Qed.
 
 Lemma le_pl_hlpl_write_loc :
@@ -3504,6 +3484,11 @@ Proof.
       apply valid_spath_app in Hvp as [? ?] ; auto.
     * rewrite type. apply Concr_ptr_loc. rewrite Pos.eqb_refl ; auto.
     * reflexivity.
+  - cbn. eapply Opl_Preserves_PL_HLPL_Rel in H
+        as (bytes & bytes' & eval_tuple & le & concr_tuple & le_b) ; eauto.
+    exists ao, bytes, bytes' ; repeat split ; auto.
+    * constructor ; auto.
+    * constructor ; auto.
 Qed.
 
 Lemma Reorg_Preserves_PL_HLPL_Rel :

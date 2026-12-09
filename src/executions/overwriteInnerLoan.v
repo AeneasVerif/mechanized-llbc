@@ -142,7 +142,7 @@ Qed.
 
 Definition compute_eval_op S : forall op, option {v | S |-{op} op => v}.
 Proof.
-  intros [ [n | b] | p | p | l].
+  intros [ [n | b] | p | p ].
   (* Case [IntConst n] *)
   - apply Some. eexists. apply E_IntConst.
   (* Case [BoolConst b] *)
@@ -158,8 +158,6 @@ Proof.
     apply Some. exists (w, S). econstructor.
     + exact eval_p.
     + apply compute_copy_val_correct, eval_to_w.
-  (* Case [Tuple l] *)
-  - exact None.
 Defined.
 
 Definition compute_eval_bin_op bin_op v0 v1 :=
@@ -175,7 +173,7 @@ Proof. unfold compute_eval_bin_op. simplify_option; constructor. Qed.
 
 Definition compute_eval_rv S : forall rv, option {v | S |-{rv} rv => v}.
 Proof.
-  intros [op | bin_op op_l op_r | p].
+  intros [op | bin_op op_l op_r | p | l].
   (* Case [Use op] *)
   - destruct (compute_eval_op S op) as [(vS & ?) | ]; [ | exact None].
     apply Some. exists vS. apply E_Use. assumption.
@@ -187,6 +185,8 @@ Proof.
     apply compute_eval_bin_op_correct. assumption.
   (** Case [&mut p]. This judgment is non-deterministic, because it requires an additional
      loan identifier parameter. Thus, we don't solve it using this computation. *)
+  - exact None.
+  (* Case [Tuple opl] *)
   - exact None.
 Defined.
 

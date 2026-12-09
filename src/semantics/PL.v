@@ -475,7 +475,7 @@ Variant write (S : PL_state) (p : place) (t : type) (bytes : list memval)
 
 (* Evaluation of Expressions in PL *)
 Reserved Notation "S  |-{op-pl}  op  =>  r" (at level 60).
-Inductive eval_operand : operand -> PL_state -> list memval -> Prop :=
+Variant eval_operand : operand -> PL_state -> list memval -> Prop :=
 | Eval_IntConst S n :
   S |-{op-pl} Const (IntConst n) => (make_int64 n)
 | Eval_BoolConst S b:
@@ -486,16 +486,15 @@ Inductive eval_operand : operand -> PL_state -> list memval -> Prop :=
 | Eval_move S t p bytes
     (Hread : read S p t bytes) :
   S |-{op-pl} Move p => bytes
-| Eval_tuple S opl bytes :
-  eval_tuple opl S bytes ->
-  eval_operand (Tuple opl) S bytes
-where "S |-{op-pl} op => r" := (eval_operand op S r)
-with eval_tuple : list operand -> PL_state -> list memval -> Prop :=
-| Eval_TNil S : eval_tuple [] S []
-| Eval_TCons S op opl bytes0 bytes1 :
+where "S |-{op-pl} op => r" := (eval_operand op S r).
+
+Inductive eval_tuple : list operand -> PL_state -> list memval -> Prop :=
+| Eval_Nil S : eval_tuple [] S []
+| Eval_Cons S op opl bytes0 bytes1 :
   eval_operand op S bytes0 ->
   eval_tuple opl S bytes1 ->
-  eval_tuple (op :: opl) S (bytes0 ++ bytes1).
+  eval_tuple (op :: opl) S (bytes0 ++ bytes1)
+.
 
 Reserved Notation "S  |-{rv-pl}  rv =>  r" (at level 60).
 Variant eval_rvalue: rvalue -> PL_state -> list memval -> Prop :=
@@ -509,6 +508,9 @@ Variant eval_rvalue: rvalue -> PL_state -> list memval -> Prop :=
 | Eval_ptr S t p addr
     (Haddr : read_address S p t addr) :
   S |-{rv-pl} &mut p => (make_ptr64 addr)
+| Eval_tuple S opl bytes
+    (Hopl : eval_tuple opl S bytes) :
+  S |-{rv-pl} Tuple opl => bytes
 where "S |-{rv-pl} rv => r" := (eval_rvalue rv S r).
 
 Reserved Notation "S  |-{stmt-pl}  stmt  =>  r , S'" (at level 50).

@@ -11,20 +11,11 @@ Fixpoint decide_not_value_contains (P : nodes -> bool) v :=
   negb (P (get_node v)) &&
     match v with
       loc(l, w) => decide_not_value_contains P w
-    | VTuple vl => decide_not_value_list_contains P vl
-    | _ => true end
-with decide_not_value_list_contains (P : nodes -> bool) vl :=
-  match vl with
-  | VNil => true
-  | VCons v vl' => decide_not_value_contains P v && decide_not_value_list_contains P vl'
-  end.
+    | VTuple vl => forallb (decide_not_value_contains P) vl
+    | _ => true end.
 
 Lemma decide_not_value_contains_correct H P v (H_implies_P : forall v, H v -> P v = true) :
-  decide_not_value_contains P v = true -> not_value_contains H v
-with decide_not_value_list_contains_correct H P vl
-       (H_implies_P : forall vl, H vl -> P vl = true) :
-  decide_not_value_list_contains P vl = true ->
-  ValueList.Forall (not_value_contains H) vl.
+  decide_not_value_contains P v = true -> not_value_contains H v.
 Proof.
   intro decide_is_true. induction v.
   - intros p valid_p. apply valid_vpath_no_children in valid_p; [ | reflexivity].
@@ -48,13 +39,9 @@ Proof.
   - apply not_value_list_contains_forall. split.
     + apply andb_prop in decide_is_true as (?%negb_true_iff & _).
       intros ?%H_implies_P. congruence.
-    + eapply decide_not_value_list_contains_correct ; eauto.
-      induction t.
-      * reflexivity.
-      * simpl in *. by apply andb_prop in decide_is_true as (_ & (-> & ->)%andb_prop).
-  - induction vl ; simpl ; [intros | intros (? & ?)%andb_prop ] ; constructor.
-    + eapply decide_not_value_contains_correct ; eassumption.
-    + apply IHvl ; auto.
+    + apply andb_prop in decide_is_true as (_ & decide_is_true).
+      induction H0 ; constructor ;
+        apply andb_prop in decide_is_true as (? & ?) ; auto.
 Qed.
 
 Definition decide_is_bot v := match v with NBottom => true | _ => false end.
@@ -127,7 +114,7 @@ Definition main : statement :=
 .
 
 Definition main_pair : statement :=
-  ASSIGN (a, [], t[TInt ; TInt]) <- Use (Tuple [ INT 667 ; INT 1986 ]) ;;
+  ASSIGN (a, [], t[TInt ; TInt]) <- (Tuple [ INT 667 ; INT 1986 ]) ;;
   ASSIGN (b, [], TInt) <- Use (Move (a, [ Field (0)], TInt)) ;;
   ASSIGN (c, [], TRef TInt) <- &mut (a, [Field (1)], TInt);;
   Nop

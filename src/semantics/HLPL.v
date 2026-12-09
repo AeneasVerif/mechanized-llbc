@@ -374,13 +374,12 @@ Ltac not_contains0 :=
   | |- not_value_contains ?P (?v.[[?p <- ?w]]) =>
       simple apply not_value_contains_vset; not_contains0
   | |- not_value_contains ?P (?S.[?p]) => idtac
-
+  | |- not_value_contains ?P ?v =>
+      eapply not_value_contains_nary; cbn ; [reflexivity | easy | ]
   | |- not_value_contains ?P ?v =>
       simple apply not_value_contains_zeroary; [reflexivity | ]
   | |- not_value_contains ?P ?v =>
       simple eapply not_value_contains_unary; [reflexivity | | not_contains0]
-  | |- not_value_contains ?P ?v =>
-      simple eapply not_value_contains_nary; [reflexivity | | simpl ]
   | |- _ => idtac
   end.
 Ltac not_contains := not_contains0; eauto with spath.
@@ -402,51 +401,61 @@ with copy_tuple_val : list value -> list value-> Prop :=
 Reserved Notation "S  |-{op}  op  =>  r" (at level 60).
 
 Inductive eval_operand : operand -> state -> (value * state) -> Prop :=
-  | E_IntConst S n : S |-{op} Const (IntConst n) => (VInt n, S)
-  | E_BoolConst S b : S |-{op} Const (BoolConst b) => (VBool b, S)
-  | E_Copy S (p : place) pi v
-      (Heval_place : eval_place S p pi) (Hcopy_val : copy_val (S.[pi]) v) :
-    S |-{op} Copy p => (v, S)
-  | E_Move S (p : place) pi :
-    eval_place S p pi ->
-    not_contains_loc (S.[pi]) -> not_contains_bot (S.[pi]) ->
-    S |-{op} Move p => (S.[pi], S.[pi <- bot])
-  | E_Tuple S vlS' opl 
-      (H : eval_tuple opl S vlS') :
-    S |-{op} Tuple opl => (VTuple vlS'.1, vlS'.2)
-where "S |-{op} op => r" := (eval_operand op S r)
-  with eval_tuple : list operand -> state -> (list value * state) -> Prop :=
-  | E_Tuple_Nil S : eval_tuple [] S ([], S)
-  | E_Tuple_Cons S vS' vlS'' op opl
-      (Hop : eval_operand op S vS')
-      (Hrec : eval_tuple opl vS'.2 vlS'') :
-    eval_tuple (op :: opl) S (vS'.1 :: vlS''.1, vlS''.2)
-.
+| E_IntConst S n : S |-{op} Const (IntConst n) => (VInt n, S)
+| E_BoolConst S b : S |-{op} Const (BoolConst b) => (VBool b, S)
+| E_Copy S (p : place) pi v
+    (Heval_place : eval_place S p pi) (Hcopy_val : copy_val (S.[pi]) v) :
+  S |-{op} Copy p => (v, S)
+| E_Move S (p : place) pi :
+  eval_place S p pi ->
+  not_contains_loc (S.[pi]) -> not_contains_bot (S.[pi]) ->
+  S |-{op} Move p => (S.[pi], S.[pi <- bot])
+where "S |-{op} op => r" := (eval_operand op S r).
 
 Variant eval_binary_op : BinOp -> value -> value -> value -> Prop :=
-  | E_Add m n :
-      eval_binary_op BAdd (VInt m) (VInt n) (VInt (m + n))
-  | E_Le m n :
-      eval_binary_op BLe (VInt m) (VInt n) (VBool (m <=? n))
+| E_Add m n :
+    eval_binary_op BAdd (VInt m) (VInt n) (VInt (m + n))
+| E_Le m n :
+    eval_binary_op BLe (VInt m) (VInt n) (VBool (m <=? n))
 .
+
+Lemma eval_binary_is_int_or_bool binop v0 v1 w :
+  eval_binary_op binop v0 v1 w -> (exists n, w = VInt n) \/ (exists b, w = VBool b).
+Proof. intros H ; inversion H ; eauto. Qed.
+
+Lemma eval_binary_not_contains_loc binop v0 v1 w :
+  eval_binary_op binop v0 v1 w -> not_contains_loc w.
+Proof. intros H ; inversion H ; unfold not_contains_loc ; not_contains. Qed.
+Hint Resolve eval_binary_not_contains_loc : spath.
 
 Reserved Notation "S  |-{rv}  rv  =>  r" (at level 50).
 
-Variant eval_rvalue : rvalue -> state -> (value * state) -> Prop :=
-  | E_Use op S vS' (Heval_op : S |-{op} op => vS') : S |-{rv} (Use op) => vS'
-  | E_BinOp S S' S'' binop op_0 op_1 v0 v1 w
-      (eval_op_0 : S |-{op} op_0 => (v0, S'))
-      (eval_op_1 : S' |-{op} op_1 => (v1, S''))
-      (Hbinop : eval_binary_op binop v0 v1 w) :
-      S |-{rv} (BinaryOp binop op_0 op_1) => (w, S'')
-   | E_Pointer_Loc S p pi l
-      (Heval_place : S |-{p} p => pi)
-      (Hloc : get_node (S.[pi]) = nloc(l)) : S |-{rv} &mut p => (ptr(l), S)
-  | E_Pointer_Fresh S p pi l
-      (Heval_place : S |-{p} p => pi) :
-      is_fresh l S ->
-      S |-{rv} (&mut p) => (VPtr(l), (S.[pi <- loc(l, S.[pi])]))
-where "S |-{rv} rv => r" := (eval_rvalue rv S r).
+Inductive eval_rvalue : rvalue -> state -> (value * state) -> Prop :=
+| E_Use op S vS' (Heval_op : S |-{op} op => vS') : S |-{rv} (Use op) => vS'
+| E_BinOp S S' S'' binop op_0 op_1 v0 v1 w
+    (eval_op_0 : S |-{op} op_0 => (v0, S'))
+    (eval_op_1 : S' |-{op} op_1 => (v1, S''))
+    (Hbinop : eval_binary_op binop v0 v1 w) :
+  S |-{rv} (BinaryOp binop op_0 op_1) => (w, S'')
+| E_Pointer_Loc S p pi l
+    (Heval_place : S |-{p} p => pi)
+    (Hloc : get_node (S.[pi]) = nloc(l)) : S |-{rv} &mut p => (ptr(l), S)
+| E_Pointer_Fresh S p pi l
+    (Heval_place : S |-{p} p => pi) :
+  is_fresh l S ->
+  S |-{rv} (&mut p) => (VPtr(l), (S.[pi <- loc(l, S.[pi])]))
+| E_Tuple S vlS' opl 
+    (H : eval_tuple opl S vlS') :
+  S |-{rv} Tuple opl => (VTuple vlS'.1, vlS'.2)
+where "S |-{rv} rv => r" := (eval_rvalue rv S r)
+  with eval_tuple : list operand -> state -> (list value * state) -> Prop :=
+| E_Tuple_Nil S : eval_tuple [] S ([], S)
+| E_Tuple_Cons S vS' vlS'' op opl
+    (Hop : eval_operand op S vS')
+    (Hrec : eval_tuple opl vS'.2 vlS'') :
+  eval_tuple (op :: opl) S (vS'.1 :: vlS''.1, vlS''.2)
+.
+
 
 Lemma copy_no_loc (v v' : value) :
   copy_val v v' -> not_contains_loc v'
@@ -458,34 +467,28 @@ Proof.
 Qed.
 
 Lemma eval_operand_no_loc (S : state) (op : operand) (vS' : value * state) :
-  S |-{op} op => vS' -> not_contains_loc vS'.1
+  S |-{op} op => vS' -> not_contains_loc vS'.1.
+Proof.
+  intros eval_op ; inversion eval_op ; unfold not_contains_loc ; not_contains.
+  apply copy_no_loc in Hcopy_val. assumption.
+Qed.
+
+Lemma eval_rvalue_no_loc (S : state) (rv : rvalue) (vS' : value * state) :
+  S |-{rv} rv => vS' -> not_contains_loc vS'.1
 with  eval_tuple_no_loc (S : state) (opl : list operand) (vlS' : list value * state) :
   eval_tuple opl S vlS' -> Forall (not_contains_loc) vlS'.1.
 Proof.
   {
-    intros eval_op ; induction eval_op.
-    + unfold not_contains_loc ; not_contains.
-    + unfold not_contains_loc ; not_contains.
-    + eapply copy_no_loc. eauto
-    + unfold not_contains_loc ; not_contains.
-    + unfold not_contains_loc ; not_contains.
-    + unfold not_contains_loc ; not_contains.
+    intros eval_rv ; induction eval_rv ; try (unfold not_contains_loc ; not_contains).
+    + induction Heval_op ; try (unfold not_contains_loc ; not_contains).
+      apply copy_no_loc in Hcopy_val. assumption.
+    + eapply eval_binary_not_contains_loc ; eauto.
   }
   {
     intros eval_t. induction eval_t ; [ constructor | ].
     simpl. constructor ; [ | assumption ].
     apply eval_operand_no_loc with (S := S) (op := op) ; auto.
   }
-Qed.
-
-Lemma eval_rvalue_no_loc (S: state) (rv : rvalue) (vS : value * state) :
-  S |-{rv} rv => vS -> not_contains_loc vS.1.
-Proof.
-  intros Hrv ; induction Hrv.
-  - eapply eval_operand_no_loc, Heval_op.
-  - induction Hbinop ; simpl ; unfold not_contains_loc ; not_contains.
-  - unfold not_contains_loc ; not_contains.
-  - unfold not_contains_loc ; not_contains.
 Qed.
 
 Inductive reorg : state -> state -> Prop :=
