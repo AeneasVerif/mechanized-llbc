@@ -164,7 +164,7 @@ Section SemTest.
    - Compute the spath pi0 corresponding to the variable x
    - Leaves the evaluation of pi0 under the path P[] as a goal. *)
   Ltac eval_var :=
-    split; [eexists; split; [reflexivity | constructor] | ].
+    split; [eexists; reflexivity | ].
 
 
   Goal exists final_state, empty_state |-{stmt} prog => rUnit, final_state.

@@ -257,7 +257,7 @@ Definition eval_place S perm (p : place) pi :=
   is_Some (get_at_accessor S (Acc_var (fst (fst p))))  /\
   eval_path S perm (snd (fst p)) (Acc_var (fst (fst p)), []) pi.
 
-Global Notation "S  |-{p}  p =>^{ perm } pi" := (eval_place S perm p pi) (at level 50).
+Notation "S  |-{p}  p =>^{ perm } pi" := (eval_place S perm p pi) (at level 50) : hlpl_plus_scope.
 
 Lemma eval_proj_valid S perm proj q r (H : eval_proj S perm proj q r) : valid_spath S r.
 Proof. destruct H; validity. Qed.
@@ -349,7 +349,7 @@ Inductive eval_operand : operand -> state -> (value * state) -> Prop :=
 | E_Copy S (p : place) pi v
     (Heval_place : eval_place S Imm p pi) (Hcopy_val : copy_val (S.[pi]) v) :
     S |-{op} Copy p => (v, S)
-| E_Move S (p : place) pi : eval_place S Mov p pi ->
+| E_Move S (p : place) pi (Heval_place : eval_place S Mov p pi) :
     not_contains_loan (S.[pi]) -> not_contains_loc (S.[pi]) -> not_contains_bot (S.[pi]) ->
     S |-{op} Move p => (S.[pi], S.[pi <- bot])
 where "S |-{op} op => r" := (eval_operand op S r)

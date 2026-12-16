@@ -337,10 +337,10 @@ Inductive eval_path (S : state) : path -> spath -> spath -> Prop :=
 .
 
 Definition eval_place S (p : place) pi :=
-  let pi_0 := (Acc_var (fst (fst p)), []) in
-  valid_spath S pi_0 /\ eval_path S (snd (fst p)) (Acc_var (fst (fst p)), []) pi.
+  is_Some (get_at_accessor S (Acc_var (fst (fst p))))  /\
+  eval_path S (snd (fst p)) (Acc_var (fst (fst p)), []) pi.
 
-Notation "S  |-{p}  p => pi" := (eval_place S p pi) (at level 50).
+Notation "S  |-{p}  p => pi" := (eval_place S p pi) (at level 50) : hlpl_scope.
 
 Lemma eval_proj_valid S proj q r (H : eval_proj S proj q r) : valid_spath S r.
 Proof.
@@ -362,8 +362,11 @@ Proof.
   - apply IHeval_q_r. destruct Heval_loc. validity.
 Qed.
 
-Lemma eval_place_valid s p pi (H : eval_place s p pi) : valid_spath s pi.
-Proof. destruct H as (? & ?). eapply eval_path_valid; eassumption. Qed.
+Lemma eval_place_valid S p pi (H : S |-{p} p => pi) : valid_spath S pi.
+Proof.
+  destruct H as ((v & ?) & ?). eapply eval_path_valid; [ | eassumption].
+  eexists. split; [eassumption | constructor].
+Qed.
 Hint Resolve eval_place_valid : spath.
 
 Variant is_loc : nodes -> Prop :=
@@ -384,7 +387,8 @@ Definition get_loc_id c :=
   | _ => None
   end.
 
-Notation is_fresh l S := (not_state_contains (fun c => get_loc_id c = Some l) S).
+Definition is_loc_id l c := get_loc_id c = Some l.
+Global Notation is_fresh l S := (not_state_contains (is_loc_id l) S).
 
 Lemma is_fresh_loc_id_neq (S : state) l0 l1 (p : spath) :
   get_loc_id (get_node (S.[p])) = Some l0 -> is_fresh l1 S -> l0 <> l1.
@@ -465,7 +469,7 @@ Inductive eval_operand : operand -> state -> (value * state) -> Prop :=
   | E_Tuple S S' opl vl
       (H : eval_tuple opl S (vl, S')) :
     S |-{op} Tuple opl => (VTuple vl, S')
-where "S |-{op} op => r" := (eval_operand op S r)
+where "S |-{op} op => r" := (eval_operand op S r) : hlpl_scope
   with eval_tuple : list operand -> state -> (value_list * state) -> Prop :=
   | E_Tuple_Nil S : eval_tuple [] S (VNil, S)
   | E_Tuple_Cons S S' S'' op opl v v'
@@ -497,7 +501,7 @@ Variant eval_rvalue : rvalue -> state -> (value * state) -> Prop :=
       (Heval_place : S |-{p} p => pi) :
       is_fresh l S ->
       S |-{rv} (&mut p) => (VPtr(l), (S.[pi <- loc(l, S.[pi])]))
-where "S |-{rv} rv => r" := (eval_rvalue rv S r).
+where "S |-{rv} rv => r" := (eval_rvalue rv S r) : hlpl_scope.
 (* TODO: add rule for pairs *)
 
 Lemma copy_no_loc (v v' : value) :
@@ -577,7 +581,7 @@ Inductive eval_stmt : statement -> flow_token -> state -> state -> Prop :=
       S |-{stmt} ASSIGN p <- rv => rUnit, S''
   | E_Reorg S0 S1 S2 stmt r (Hreorg : reorg^* S0 S1) (Heval : S1 |-{stmt} stmt => r, S2) :
       S0 |-{stmt} stmt => r, S2
-where "S |-{stmt} stmt => r , S'" := (eval_stmt stmt r S S').
+where "S |-{stmt} stmt => r , S'" := (eval_stmt stmt r S S') : hlpl_scope.
 
 
 Record HLPL_well_formed (S : state) : Prop := {
