@@ -25,6 +25,7 @@ Inductive type :=
 | TInt
 | TBool
 | TRef (t : type)
+| TBox (t : type)
 | TTuple (tl : list type).
 
 Declare Scope rtype_scope.
@@ -35,8 +36,9 @@ Notation "'t[' x ; y ; .. ; z ']'" :=
 
 Definition type_eq_dec : EqDecision type.
 Proof.
-  intros t. induction t as [| | t IHt | tl IH]; intros [| | t' | tl'];
+  intros t. induction t as [| | t IHt | t IHt | tl IH]; intros [| | t' | t' | tl'];
     try (right; discriminate); try (left; reflexivity).
+  - destruct (IHt t') as [e|n]; [left; f_equal; exact e | right; congruence].
   - destruct (IHt t') as [e|n]; [left; f_equal; exact e | right; congruence].
   - revert tl'.
     induction IH as [|a l Ha _ IHl]; intros [|b l'];
@@ -70,6 +72,7 @@ Variant rvalue :=
 | Use (op : operand)
 | BinaryOp (b : BinOp) (op_l : operand) (op_r : operand)
 | BorrowMut (p : place)
+| New (op : operand)
 | Tuple (opl : list operand).
 
 Inductive statement :=
@@ -96,6 +99,7 @@ Variant permission := Imm | Mut | Mov.
 Notation "s0 ;; s1" := (Seq s0 s1)
   (at level 100, s1 at level 200, only parsing, right associativity).
 Notation "&mut p" := (BorrowMut p) (at level 80).
+Notation "'new' op" := (New op) (at level 80).
 Notation "'ASSIGN' p <- rv" := (Assign p rv) (at level 90).
 Notation "'IF'  op  {{  stmt_if  }}  'ELSE'  {{  stmt_else  }}" := (SwitchBool op stmt_if stmt_else)
   (at level 90).

@@ -1489,7 +1489,7 @@ Section Concretization.
       apply concr_val_tuple_implies_valuelist_typelist_same_size in H0.
       rewrite H0 in index. apply nth_error_Some' in index as (t & ?).
       exists (addr +o pst tl k), t ; split.
-      * constructor. apply eval_proj_tuple_pst ; assumption.
+      * constructor. assumption.
       * eapply Addr_spath_tuple_n ; eauto. rewrite Heqv. cbn. congruence.
   Qed.
 
@@ -1729,27 +1729,39 @@ Section Concretization.
         rewrite <- IHvl. rewrite setN_get_gt ; auto.
   Qed.
 
+  Lemma setN_le :
+    forall c c' m n ofs bytes bytes',
+      le_block bytes bytes' ->
+      le_block (Mem.getN m ofs c) (Mem.getN m ofs c') ->
+      le_block
+        (Mem.getN m ofs (Mem.setN bytes n c)) (Mem.getN m ofs (Mem.setN bytes' n c')).
+  Proof.
+    induction m ; intros * le_bytes le_b.
+    - constructor.
+    - constructor.
+      * admit.
+      * fold Mem.getN. eapply IHm in le_bytes ; eauto.
+
   Lemma write_read_at_addr :
     forall S addr t bytes,
       S.m.[ addr : t] = Some bytes ->
-      S.m.[ addr <-  bytes : t] = S.
+      S.m.[ addr <-  bytes ] = S.
   Proof.
     intros * get. unfold update_mem, storebytes.
-    destruct ((sizeof t =? Datatypes.length bytes)%nat) eqn:len.
-    - destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E.
-      + Transparent Mem.loadbytes. unfold Mem.loadbytes in get. Opaque Mem.loadbytes.
-        Transparent Mem.storebytes. unfold Mem.storebytes in E. Opaque Mem.storebytes.
-        destruct (Mem.range_perm_dec (mem S) _ _ _ _ _) ; try discriminate.
-        destruct (Mem.range_perm_dec (mem S) _ _ _ _ _) ; try discriminate.
-        apply Nat.eqb_eq in len.
-        injection E as <-. injection get as Hv. destruct S ; f_equal. simpl.
-        destruct mem eqn:Hmem. simpl. apply Mem.mkmem_ext ; auto.
-        apply PXMap.extensionality.
-        intros i. destruct (peq addr.1 i).
-        * subst. rewrite PXMap.gss, Nat2Z.id. apply ZXMap.extensionality.
-          intros i. simpl. rewrite setN_getN_same. reflexivity.
-        * rewrite PXMap.gso ; congruence.
-      + destruct S ; reflexivity.
+    apply Mem.loadbytes_length in get as Hsize.
+    destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E.
+    - Transparent Mem.loadbytes. unfold Mem.loadbytes in get. Opaque Mem.loadbytes.
+      Transparent Mem.storebytes. unfold Mem.storebytes in E. Opaque Mem.storebytes.
+      destruct (Mem.range_perm_dec (mem S) _ _ _ _ _) ; try discriminate.
+      destruct (Mem.range_perm_dec (mem S) _ _ _ _ _) ; try discriminate.
+      apply Nat.eqb_eq in Hsize.
+      injection E as <-. injection get as Hv. destruct S ; f_equal. simpl.
+      destruct mem eqn:Hmem. simpl. apply Mem.mkmem_ext ; auto.
+      apply PXMap.extensionality.
+      intros i. destruct (peq addr.1 i).
+      * subst. rewrite PXMap.gss, Nat2Z.id. apply ZXMap.extensionality.
+        intros i. simpl. rewrite setN_getN_same. reflexivity.
+      * rewrite PXMap.gso ; congruence.
     - destruct S ; reflexivity.
   Qed.
 
@@ -1766,64 +1778,44 @@ Section Concretization.
   Qed.
 
   Lemma le_pl_write_at_addr :
-    forall Spl1 Spl2 addr t bytes bytes',
+    forall Spl1 Spl2 addr bytes bytes',
       le_pl_state Spl1 Spl2 ->
       le_block bytes bytes' ->
-      le_pl_state (Spl1.m.[ addr <- bytes : t ]) (Spl2.m.[ addr <- bytes' : t ]).
+      le_pl_state (Spl1.m.[ addr <- bytes ]) (Spl2.m.[ addr <- bytes' ]).
   Proof.
-    intros Spl1 Spl2 addr t bytes bytes' [Hle_env le_mem] Hle_block.
+    intros Spl1 Spl2 addr bytes bytes' [Hle_env le_mem] Hle_block.
     pose proof le_mem as (perm & next & lookup).
     constructor.
     - rewrite !env_stable_by_write_at_addr ; assumption.
     - repeat split.
       + simpl. unfold storebytes.
-        destruct (sizeof t =? Datatypes.length bytes)%nat eqn:E ;
-        destruct (sizeof t =? Datatypes.length bytes')%nat eqn:E' ;
         destruct (Mem.storebytes (mem Spl1) addr.1 addr.2 bytes) eqn:E'' ;
         destruct (Mem.storebytes (mem Spl2) addr.1 addr.2 bytes') eqn:E''' ; auto ;
         try (apply Mem.storebytes_access in E'') ;
         try (apply Mem.storebytes_access in E''') ;
           congruence.
       + simpl. unfold storebytes.
-        destruct (sizeof t =? Datatypes.length bytes)%nat eqn:E ;
-        destruct (sizeof t =? Datatypes.length bytes')%nat eqn:E' ;
         destruct (Mem.storebytes (mem Spl1) addr.1 addr.2 bytes) eqn:E'' ;
         destruct (Mem.storebytes (mem Spl2) addr.1 addr.2 bytes') eqn:E''' ; auto ;
         try (apply Mem.nextblock_storebytes in E'') ;
         try (apply Mem.nextblock_storebytes in E''') ;
           congruence.
-      + simpl. intros * access1 access2.
-        destruct (storebytes_elim (mem Spl1) addr.1 addr.2 bytes t)
-          as [(len1 & m1' & mem_acc1 & acc1) | (? & acc1) ] ;
-        destruct (storebytes_elim (mem Spl2) addr.1 addr.2 bytes' t)
-          as [(len2 & m2' & mem_acc2 & acc2) | (? & acc2) ].
-        * apply Mem.storebytes_mem_contents in mem_acc1, mem_acc2.
-          rewrite acc1, mem_acc1 in access1. rewrite acc2, mem_acc2 in access2.
-          destruct (peq bi addr.1).
-          ** subst bi.
-             rewrite (PXMap.gss _ _) in access1. rewrite (PXMap.gss _ _) in access2.
-             destruct (Z.lt_ge_cases ofs addr.2).
-             *** rewrite Mem.setN_outside in access1 ; [ idtac | left ; auto].
-                 rewrite Mem.setN_outside in access2 ; [ idtac | left ; auto].
-                 eauto.
-             *** destruct (Z.lt_ge_cases ofs (addr.2 + Datatypes.length bytes)).
-                 **** rewrite setN_inside in access1 ; [ | auto].
-                      rewrite setN_inside in access2 ; [ | lia].
-                      rewrite <- access1, <- access2.
-                      apply le_block_nth ; auto ; constructor.
-                 **** rewrite Mem.setN_outside in access1 ; [ idtac | right ; lia ].
-                      rewrite Mem.setN_outside in access2 ; [ idtac | right ; lia ].
-                      eauto.
-          ** rewrite (PXMap.gso _ _ n) in access1. rewrite (PXMap.gso _ _ n) in access2.
-             eapply lookup ; eauto.
-        * apply Forall2_length in Hle_block. destruct H ; try congruence.
-          apply (le_mem_storebytes_None_equiv _ _ _ _ bytes _ le_mem) in H ; auto.
-          congruence.
-        * apply Forall2_length in Hle_block. destruct H ; try congruence.
-          apply (le_mem_storebytes_None_equiv _ _ _ _ _ bytes' le_mem) in H ; auto.
-          congruence.
-        * rewrite acc1 in access1. rewrite acc2 in access2. eauto.
-  Qed.
+      + apply Forall2_length in Hle_block as size.
+        pose proof (le_mem_range_perm_eq (mem Spl1) (mem Spl2)
+                      addr.1 addr.2 (addr.2 + length bytes) Cur Writable le_mem).
+        pose proof le_mem_range_perm_eq as le_perm.
+        simpl. intros * access1 access2.
+        Transparent Mem.storebytes.
+        unfold storebytes in * ;
+        unfold Mem.storebytes in * ;
+          destruct (Mem.range_perm_dec (mem Spl1) _ _ _ _ _) ;
+          destruct (Mem.range_perm_dec (mem Spl2) _ _ _ _ _) ;
+          rewrite <- size in *.
+          * cbn in access1, access2. destruct (base.decide (addr.1 = bi)) ; subst.
+            ** rewrite !PXMap.gss.
+          * rewrite le_perm in r ; [ destruct (n r) | eassumption ].
+          * rewrite le_perm in n ; [ destruct (n r) | eassumption ].
+          * eauto.
 
   Lemma le_pl_r :
     forall Spl1 Spl2 addr t bytes,
@@ -1862,13 +1854,12 @@ Section Concretization.
       Spl1.m.[ addr : t ] = Some bytes ->
       le_pl_state Spl1 Spl2 ->
       le_block bytes bytes' ->
-      le_pl_state Spl1 (Spl2.m.[ addr <- bytes' : t ]).
+      le_pl_state Spl1 (Spl2.m.[ addr <- bytes' ]).
   Proof.
     intros * read le le_block.
     pose proof le as (env_eq & access_eq & nextblock_eq & le_val).
     constructor ; [ rewrite env_stable_by_write_at_addr ; auto | ].
-    eapply le_pl_write_at_addr with (addr := addr) (t := t) in le
-        as (le_env & le_m) ; eauto.
+    eapply le_pl_write_at_addr with (addr := addr) in le as (le_env & le_m) ; eauto.
     rewrite <- write_read_at_addr
       with (S := Spl1) (addr := addr) (t := t) (bytes := bytes) ; auto.
   Qed.
@@ -1878,13 +1869,12 @@ Section Concretization.
       Spl2.m.[ addr : t ] = Some bytes' ->
       le_pl_state Spl1 Spl2 ->
       le_block bytes bytes' ->
-      le_pl_state (Spl1.m.[ addr <- bytes : t ]) Spl2.
+      le_pl_state (Spl1.m.[ addr <- bytes ]) Spl2.
   Proof.
     intros * read le le_block.
     pose proof le as (env_eq & access_eq & nextblock_eq & le_val).
     constructor ; [ rewrite env_stable_by_write_at_addr ; auto | ].
-    eapply le_pl_write_at_addr with (addr := addr) (t := t) in le
-        as (le_env & le_m) ; eauto.
+    eapply le_pl_write_at_addr with (addr := addr) in le as (le_env & le_m) ; eauto.
     rewrite <- write_read_at_addr
       with (S := Spl2) (addr := addr) (t := t) (bytes := bytes') ; auto.
   Qed.
@@ -2065,7 +2055,7 @@ Section Concretization.
       concr_hlpl S Spl ->
       concr_hlpl_val v t bytes ->
       addr ~^{S, t} sp ->
-      concr_hlpl (S.[sp <- v] ) (Spl.m.[addr <- bytes : t]).
+      concr_hlpl (S.[sp <- v] ) (Spl.m.[addr <- bytes ]).
   Proof.
     intros * [Hconcr_mem Hconcr_env] Hconcr_val Hequiv. split.
     - intros enc_x bi t' v' Hvsp HSx Hbo'.
@@ -2106,17 +2096,20 @@ Section Concretization.
              *** rewrite E, PXMap.gss, len, Mem.getN_setN_same. reflexivity.
              *** rewrite E, PXMap.gss, Mem.getN_setN_outside ;
                    [reflexivity | right ; lia].
-          ** destruct (mem_storebytes_elim (mem Spl) addr.1 addr.2 bytes) as
-             [ ((m' & ?) & _) | (_ & nperms) ] ; [ congruence| ].
-             apply Mem.range_perm_implies with (p2 := Writable) in perms ;
+          ** apply Mem.range_perm_implies with (p2 := Writable) in perms ;
                [ | constructor ].
              pose proof (proj2 (blockof_inj _ _ _ _ _ _ Hbo Hbo') eq_refl) ;
                assert (t' = tinit) by congruence ; subst tinit.
-             apply Nat.eqb_eq in len. rewrite <- len in *.
+             apply Nat.eqb_eq in len.
              assert (Mem.range_perm (mem Spl) addr.1 addr.2
                        (addr.2 + Datatypes.length bytes) Cur Writable) by
                (intros ? ? ; apply perms ; destruct addr ; simpl in * ; lia).
-             congruence.
+             Transparent Mem.storebytes.
+             unfold Mem.storebytes in E.
+             destruct (Mem.range_perm_dec _ addr.1 addr.2
+                         (addr.2 + Datatypes.length bytes) Cur Writable) ;
+               try congruence.
+             Opaque Mem.storebytes.
           ** rewrite (concr_val_size _ _ _ Hconcr_val), Nat.eqb_refl in len.
              discriminate.
       + split.
@@ -2163,30 +2156,6 @@ Proof.
   }
 Qed.
 
-Fixpoint op_get_type (op : operand) :=
-  match op with
-  | Const (IntConst _) => TInt
-  | Const (BoolConst _) => TBool
-  | Move p => p.2
-  | Copy p => p.2
-  end.
-
-Definition rv_get_type rv :=
-  match rv with
-  | Use op => op_get_type op
-  | BinaryOp BAdd _ _ => TInt
-  | BinaryOp BLe _ _ => TBool
-  | BorrowMut p => p.2
-  | Tuple opl =>
-      TTuple
-        ((fix go opl :=
-            match opl with
-            | [] => [] 
-            | op :: opl' =>
-                (op_get_type op) :: (go opl')
-            end) opl)
-  end.
-
 Fixpoint check_type_of_val v t :=
   match v, t with
   | VBottom, _ => true
@@ -2231,6 +2200,8 @@ Definition WellTypedRValue S bo rv :=
         TBool = op_get_type op_l /\ TBool = op_get_type op_r
   | BorrowMut p =>
       exists t', p.2 = TRef t' /\ forall sp, S |-{p} p => sp -> eval_type bo S sp t'
+  | New op =>
+      WellTypedOperand S bo op
   | Tuple opl => 
       (fix go (opl : list operand) : Prop :=
          match opl with
@@ -2996,6 +2967,7 @@ Proof.
       intros sp Hplace.
       eapply eval_place_write_bot in Hplace as Hplace' ; eauto.
       apply eval_type_write_bot ; auto. apply eval_place_valid with (p := p) ; auto.
+  - eapply eval_operand_preserves_welltyped_op ; eauto.
   - induction opl ; auto. destruct WTRV as (WTO & WTOl%IHopl). firstorder.
     apply eval_operand_preserves_welltyped_op with (S := S) (op' := op) ; auto.
 Qed.
@@ -3044,6 +3016,7 @@ Proof.
     + eapply eval_tuple_preserves_eval_type ; eauto.
       * apply Hplace_rec. eapply eval_tuple_preserves_eval_place ; eauto.
       * eapply eval_place_valid ; eauto.
+  - eapply eval_rvalue_preserves_welltyped_op ; eauto.
   - induction opl ; auto.
     destruct WTRV as (WTRV & WTOl). apply IHopl in WTOl.
     eapply eval_rvalue_preserves_welltyped_op in eval_rv ; eauto.
@@ -3089,6 +3062,7 @@ Proof.
     apply eval_place_valid in eval_p as vsp.
     apply eval_place_valid in eval_p' as vsp'.
     apply eval_type_write_bot ; auto.
+  - apply reorg_preserves_welltyped_op with (S := S) ; auto.
   - simpl in * ; intros. induction opl ; auto. destruct WTRV as (WTRV & WTOl).
     apply IHopl in WTOl. apply welltyped_op_write_bot with (sp := p) in WTRV.
     split ; assumption.
@@ -3099,6 +3073,7 @@ Proof.
     intros sp eval_p. apply eval_place_valid in eval_p as vsp.
     apply eval_type_remove_loc with (l := l) ; auto.
     apply H1. apply eval_place_end_loc with (l := l) ; auto.
+  - apply reorg_preserves_welltyped_op with (S := S) ; auto.
   - induction opl ; auto. 
     destruct WTRV as (WTRV & WTOl%IHopl).
     eapply reorg_preserves_welltyped_op in WTRV ; eauto.
@@ -3259,15 +3234,15 @@ Proof.
     exists bytes, bytes' ; repeat split ; auto.
     + econstructor ; eauto.
     + inversion Hread. simpl.
-      exists (Spl'.m.[ addr <- repeat Undef (sizeof p.2) : p.2]).
+      exists (Spl'.m.[ addr <- repeat Undef (sizeof p.2) ]).
       split ; [ idtac | split ] ; auto.
       * apply sset_preserves_compatibility ; auto.
         unfold not_contains_loc. not_contains.
-      * apply concr_state_write_at_addr ; auto ; [ apply Concr_bot ; auto | ].
+      * eapply concr_state_write_at_addr ; auto ; [ apply Concr_bot ; auto | ].
         eapply read_addr_spath_equiv_equiv ; eauto.
       * etransitivity ; eauto.
         eapply le_pl_write_at_addr_r ; eauto ; try reflexivity.
-        eapply le_pl_write_at_addr ; try constructor ; eauto .
+        apply le_pl_write_at_addr ; try constructor ; eauto. admit. admit.
         apply le_block_poison. apply Forall2_length in Hle_block.
         apply concr_val_size in Hconcr_val. congruence.
 Qed.
@@ -3404,11 +3379,11 @@ Lemma Rvalue_Preserves_PL_HLPL_Rel :
     WellTypedRValue S blockof rv ->
     rv_get_type rv = t ->
     S |-{rv} rv => vS1 ->
-    exists addrof1 bytes bytes',
-      Spl |-{rv-pl} rv => bytes /\
+    exists addrof1 bytesSpl bytes',
+      Spl |-{rv-pl} rv => bytesSpl /\
       le_pl_hlpl blockof addrof1 Spl vS1.2 /\
       concr_hlpl_val addrof1 vS1.1 t bytes' /\
-      le_block bytes bytes'.
+      le_block bytesSpl.1 bytes'.
 Proof.
   intros bo ao S Spl rv t vS1 Hle_hlpl HWT Htype Heval.
   pose proof Hle_hlpl as Htemp.
@@ -3418,7 +3393,7 @@ Proof.
       (blockof := bo) (addrof := ao) (Spl := Spl) in Heval_op as G ;
       [ | exists Spl' | | ] ; auto.
     destruct G as (bytes & bytes' & t0 & ? & ? & ?).
-    exists ao, bytes, bytes' ; repeat constructor ; auto.
+    exists ao, (bytes, Spl) , bytes' ; repeat constructor ; auto.
   - destruct binop.
     {
       destruct HWT as (HWTopl & HWTopr & top_l & top_r).
@@ -3435,7 +3410,7 @@ Proof.
       simpl in *. inversion Hbinop ; subst. inversion H3 ; inversion H9 ; subst.
       pose proof make_int64_not_contain_Undef.
       apply le_block_not_contains_poison in H4, H10 ; auto ; subst. 
-      exists ao, (make_int64 (m + n)), (make_int64 (m + n)). repeat split.
+      exists ao, (make_int64 (m + n), Spl), (make_int64 (m + n)). repeat split.
       * constructor ; auto.
       * econstructor ; eauto.
       * constructor.
@@ -3464,7 +3439,7 @@ Proof.
       (eapply read_addr_spath_equiv_equiv ; eauto ; econstructor ; eauto).
     specialize (Heval_type pi Heval_place).
     assert (t' = t0) by (eapply eval_type_deterministic ; eauto) ; subst.
-    exists ao, (make_ptr64 addr), (make_ptr64 addr) ; repeat split.
+    exists ao, (make_ptr64 addr, Spl), (make_ptr64 addr) ; repeat split.
     * econstructor ; eauto.
     * exists Spl' ; auto.
     * rewrite type. apply Concr_ptr_loc ; auto.
@@ -3476,7 +3451,7 @@ Proof.
                          eapply addr_spath_equiv_deterministic_type ; eauto).
     subst.
     exists (fun l0 => if (l =? l0)%positive then Some (addr, t0) else ao l0),
-      (make_ptr64 addr), (make_ptr64 addr) ; repeat split.
+      (make_ptr64 addr, Spl), (make_ptr64 addr) ; repeat split.
     * econstructor. eapply read_addr_spath_equiv_equiv ; eauto.
     * rewrite snd_pair. apply le_pl_hlpl_write_loc ; auto.
       apply addr_spath_equiv_implies_valid_spath in H1 as Hvp.
@@ -3486,7 +3461,7 @@ Proof.
     * reflexivity.
   - cbn. eapply Opl_Preserves_PL_HLPL_Rel in H
         as (bytes & bytes' & eval_tuple & le & concr_tuple & le_b) ; eauto.
-    exists ao, bytes, bytes' ; repeat split ; auto.
+    exists ao, (bytes, Spl), bytes' ; repeat split ; auto.
     * constructor ; auto.
     * constructor ; auto.
 Qed.
@@ -3584,13 +3559,18 @@ Proof.
     injection Heqasgn as -> ->.
     destruct (WTS (rv_get_type rv) sp' eval_p eq_refl) as (WTRV & type).
     eapply Rvalue_Preserves_PL_HLPL_Rel in eval_rv
-        as (ao1 & bytes & bytes' & eval_rv_pl & Hle' & Hconcr & Hle_block) ; eauto.
+        as (ao1 & (bytes & Spl') & bytes' & eval_rv_pl & Hle' & Hconcr & Hle_block) ;
+      eauto.
     simpl fst in *; simpl snd in *.
     eapply HLPL_PL_Read with (t := rv_get_type rv)
       in eval_p as (bytes0 & bytes0' & Hread & Hconcr' & Hleb) ; eauto.
-    inversion Hread. exists (Spl.m.[addr <- bytes : (rv_get_type rv)]).
+    inversion Hread. exists (Spl'.m.[addr <- bytes : (rv_get_type rv)]).
     eapply Eval_assign with (t := rv_get_type rv) ; eauto.
-    eapply Write ; eauto.
+    eapply Write ; eauto. inversion eval_rv_pl ; subst ; eauto.
+    destruct Haddr as (bi' & t & ? & ?). repeat eexists ; eauto.
+    dependent induction H1 ; rewrite <- x ; econstructor.
+    * admit.
+    * 
   - apply Reorg_Star_Preserves_PL_HLPL_Rel with (S' := S1) in Hle ; auto.
     apply reorg_star_preserves_welltyped_stmt with (S' := S1) in WTS ; auto.
 Qed.

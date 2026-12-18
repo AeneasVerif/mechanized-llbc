@@ -234,50 +234,11 @@ Ltac nodes_to_val :=
   | _ => idtac
   end.
 
-Definition storebytes m b off bytes t :=
-  if Nat.eqb (sizeof t) (length bytes) then
-    match Mem.storebytes m b off bytes with
-    | None => m
-    | Some m' => m'
-    end
-  else m.
-
-Lemma mem_storebytes_elim : 
-  forall m b ofs bytes,
-    ((exists m', Mem.storebytes m b ofs bytes = Some m') /\
-             Mem.range_perm m b ofs (ofs + Datatypes.length bytes) Cur Writable) \/
-      (Mem.storebytes m b ofs bytes = None /\
-         ~ Mem.range_perm m b ofs (ofs + Datatypes.length bytes) Cur Writable).
-Proof.
-  Transparent Mem.storebytes.
-  intros *. destruct (Mem.storebytes m b ofs bytes) eqn:E.
-  - left. split ; [ exists m0 ; reflexivity | ].
-    unfold Mem.storebytes in E.
-    destruct (Mem.range_perm_dec _ _ _ _ _ _) ; [injection E as <- | easy ] ; assumption.
-  - right ; split ; [ reflexivity | ].
-    unfold Mem.storebytes in E.
-    destruct (Mem.range_perm_dec _ _ _ _ _ _) ; [ easy | assumption ].
-  Opaque Mem.storebytes.
-Qed.
-
-Lemma storebytes_elim :
-  forall m b off bytes t,
-    (sizeof t = length bytes /\ exists m', Mem.storebytes m b off bytes = Some m' /\
-     storebytes m b off bytes t = m') \/
-    ((sizeof t <> length bytes \/ Mem.storebytes m b off bytes = None) /\
-     storebytes m b off bytes t = m).
-Proof.
-  intros.
-  destruct (Nat.eq_dec (sizeof t) (length bytes)) ;
-  destruct (Mem.storebytes m b off bytes) eqn:E.
-  - left. repeat econstructor ; eauto. unfold storebytes.
-    rewrite E, e, Nat.eqb_refl ; reflexivity.
-  - right ; split ; auto. unfold storebytes. rewrite e, Nat.eqb_refl, E. reflexivity.
-  - right ; split.
-    * left ; auto.
-    * unfold storebytes. rewrite (proj2 (Nat.eqb_neq _ _)) ; auto.
-  - right ; split ; auto. unfold storebytes. rewrite (proj2 (Nat.eqb_neq _ _)) ; auto.
-Qed.
+Definition storebytes m b off bytes :=
+  match Mem.storebytes m b off bytes with
+  | None => m
+  | Some m' => m'
+  end.
 
 Lemma loadbytes_elim :
   forall m b ofs n bytes,
@@ -313,55 +274,52 @@ Qed.
 
 Notation "S .m.[ addr : t ]" := (Mem.loadbytes (mem S) addr.1 addr.2 (sizeof t))
                                   (at level 50, addr at next level).
-Notation "S .m.[ addr <- bytes : t ]" :=
-  (update_mem S (storebytes (mem S) addr.1 addr.2 bytes t)) (bytes at next level).
+Notation "S .m.[ addr <- bytes ]" :=
+  (update_mem S (storebytes (mem S) addr.1 addr.2 bytes)) (bytes at next level).
 
 Definition alloc (S : PL_state) (lo hi : Z) : (PL_state * block) :=
   let (m', bi) := Mem.alloc (mem S) lo hi 8 in
   (update_mem S m', bi).
 
 Lemma env_stable_by_write_at_addr :
-  forall S addr t bytes, env (S.m.[addr <- bytes: t]) = env S.
+  forall S addr bytes, env (S.m.[addr <- bytes]) = env S.
 Proof.
-  intros [env_S mem_S] [bi off] bytes ?. reflexivity.
+  intros [env_S mem_S] [bi off] bytes. reflexivity.
 Qed.
 
 Lemma heap_sset_sget_disj :
-  forall Spl addr bi v t,
-    addr.1 <> bi -> Spl.m.[addr <- v : t] !!h bi = Spl !!h bi.
+  forall Spl addr bi v,
+    addr.1 <> bi -> Spl.m.[addr <- v] !!h bi = Spl !!h bi.
 Proof.
   intros [env mem] * neq. unfold storebytes. simpl.
-  destruct ((sizeof t =? Datatypes.length v)%nat) eqn:len; [ | reflexivity ] ;
-    destruct (Mem.storebytes mem addr.1 addr.2 v) eqn:E ; [ | reflexivity ].
+  destruct (Mem.storebytes mem addr.1 addr.2 v) eqn:E ; [ | reflexivity ].
   apply Mem.storebytes_mem_contents in E. rewrite E, PXMap.gso ; congruence.
 Qed.
 
 Lemma mem_access_stable_by_write_at_addr :
-  forall S addr t bytes,
-    Mem.mem_access (mem S) = Mem.mem_access (mem (S.m.[addr <- bytes: t])).
+  forall S addr bytes,
+    Mem.mem_access (mem S) = Mem.mem_access (mem (S.m.[addr <- bytes])).
 Proof.
   intros *. unfold Mem.mem_access. simpl. unfold storebytes.
-  destruct ((sizeof t =? Datatypes.length bytes)%nat) ;
-    destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E ; auto.
+  destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E ; auto.
   eapply Mem.storebytes_access in E ; eauto.
 Qed.
 
 Lemma mem_perm_range_stable_by_write_at_addr :
-  forall Spl addr bi ofs bytes size t k perm,
+  forall Spl addr bi ofs bytes size k perm,
   Mem.range_perm (mem Spl) bi ofs size k perm ->
-  Mem.range_perm (mem (Spl .m.[ addr <- bytes : t])) bi ofs size k perm.
+  Mem.range_perm (mem (Spl .m.[ addr <- bytes ])) bi ofs size k perm.
 Proof.
   intros * range_perm. unfold Mem.range_perm, Mem.perm in * ; intros * eq.
   rewrite <- mem_access_stable_by_write_at_addr. auto.
 Qed.
 
 Lemma nextblock_stable_by_write_at_addr :
-  forall S addr t bytes,
-    Mem.nextblock (mem S) = Mem.nextblock (mem (S.m.[addr <- bytes: t])).
+  forall S addr bytes,
+    Mem.nextblock (mem S) = Mem.nextblock (mem (S.m.[addr <- bytes])).
 Proof.
   intros *. unfold Mem.nextblock. simpl. unfold storebytes.
-  destruct ((sizeof t =? Datatypes.length bytes)%nat) ;
-    destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E ; auto.
+  destruct (Mem.storebytes (mem S) addr.1 addr.2 bytes) eqn:E ; auto.
   eapply Mem.nextblock_storebytes in E ; eauto.
 Qed.
 
@@ -420,16 +378,13 @@ Definition eval_place (Spl : PL_state) (p : place) (addr_t : address * type) : P
 Notation "Spl  |-{p}  p =>^{pl} addr_t" := (eval_place Spl p addr_t) (at level 50).
 
 Lemma eval_proj_write_newblock :
-  forall Spl proj addr v t addr_t0 addr_t1,
+  forall Spl proj addr v addr_t0 addr_t1,
     Pos.le (Mem.nextblock (mem Spl)) addr.1 ->
     eval_proj Spl proj addr_t0 addr_t1 ->
-    eval_proj (Spl.m.[addr <- v : t ]) proj addr_t0 addr_t1. 
+    eval_proj (Spl.m.[addr <- v ]) proj addr_t0 addr_t1. 
 Proof.
   intros. inversion H0 ; subst.
-  - constructor ; auto.
-    destruct (storebytes_elim (mem (Spl .m.[ addr <- v : t])) addr0.1 addr0.2
-                (make_ptr64 addr') (TRef t0))
-      as [(Hsize & (m' & Hstore & Hstore')) | (? & ?) ] ; admit.
+  - constructor ; auto. admit.
   - constructor ; assumption.
 Admitted.
 
@@ -487,7 +442,7 @@ Variant write (S : PL_state) (p : place) (t : type) (bytes : list memval)
   : PL_state -> Prop :=
   | Write addr S'
       (Haddr : read_address S p t addr)
-      (Heq : S' = (S.m.[ addr <- bytes : t])) :
+      (Heq : S' = (S.m.[ addr <- bytes ])) :
       write S p t bytes S'.
 
 (* Evaluation of Expressions in PL *)
@@ -525,11 +480,10 @@ Variant eval_rvalue: rvalue -> PL_state -> list memval * PL_state -> Prop :=
 | Eval_ptr S t p addr
     (Haddr : read_address S p t addr) :
   S |-{rv-pl} &mut p => (make_ptr64 addr, S)
-| Eval_new S S' op t bytes bi
+| Eval_new S S' op bytes bi
     (Halloc : alloc S 0 8 = (S', bi))
     (Hop : S |-{op-pl} op => bytes)
-    (Htype : op_get_type op = t)
-    (Hmem : S' = S.m.[ (bi, 0) <- bytes : t ]) :
+    (Hmem : S' = S.m.[ (bi, 0) <- bytes ]) :
   S |-{rv-pl} new op => (make_ptr64 (bi, 0), S')
 | Eval_tuple S opl bytes
     (Hopl : eval_tuple opl S bytes) :
