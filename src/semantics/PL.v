@@ -70,7 +70,7 @@ Definition encode_var (x : var) := countable.encode (A := var + anon) (inl x).
 
 Fixpoint sizeof (tau : type) : nat :=
   match tau with
-  | TInt | TRef _ => 8 (* TODO: size of boolean? *)
+  | TInt | TRef _ | TBox _=> 8 (* TODO: size of boolean? *)
   | TBool => 1
   | TTuple tl => sum (List.map sizeof tl)
   end. 
@@ -198,6 +198,7 @@ Fixpoint valid_access (S : PL_state) (b : block) (off : Z)  (t : type) :=
   | TInt => Mem.valid_access (mem S) Mint64 b off Freeable
   | TBool => Mem.valid_access (mem S) Mint64 b off Freeable (* TODO: size of boolean? *)
   | TRef _ => Mem.valid_access (mem S) Many64 b off Freeable
+  | TBox _ => Mem.valid_access (mem S) Many64 b off Freeable
   | TTuple tl =>
       (fix go tl off :=
          match tl with
@@ -315,6 +316,10 @@ Notation "S .m.[ addr : t ]" := (Mem.loadbytes (mem S) addr.1 addr.2 (sizeof t))
 Notation "S .m.[ addr <- bytes : t ]" :=
   (update_mem S (storebytes (mem S) addr.1 addr.2 bytes t)) (bytes at next level).
 
+Definition alloc (S : PL_state) (lo hi : Z) : (PL_state * block) :=
+  let (m', bi) := Mem.alloc (mem S) lo hi 8 in
+  (update_mem S m', bi).
+
 Lemma env_stable_by_write_at_addr :
   forall S addr t bytes, env (S.m.[addr <- bytes: t]) = env S.
 Proof.
@@ -360,27 +365,45 @@ Proof.
   eapply Mem.nextblock_storebytes in E ; eauto.
 Qed.
 
+(** Types of Programs *)
+
+Definition op_get_type (op : operand) :=
+  match op with
+  | Const (IntConst _) => TInt
+  | Const (BoolConst _) => TBool
+  | Move p => p.2
+  | Copy p => p.2
+  end.
+
+Definition rv_get_type rv :=
+  match rv with
+  | Use op => op_get_type op
+  | BinaryOp BAdd _ _ => TInt
+  | BinaryOp BLe _ _ => TBool
+  | BorrowMut p => p.2
+  | New op => TBox (op_get_type op)
+  | Tuple opl =>
+      TTuple
+        ((fix go opl :=
+            match opl with
+            | [] => [] 
+            | op :: opl' =>
+                (op_get_type op) :: (go opl')
+            end) opl)
+  end.
+
 (** Evaluating projections as addresses *)
 
-Inductive eval_proj (Spl : PL_state) : proj -> (address * type) -> (address * type) -> Prop :=
+Variant eval_proj (Spl : PL_state) : proj -> (address * type) -> (address * type) -> Prop :=
 | Eval_Deref_Ptr_Locs :
   forall (addr addr' : address) (t : type),
     0 <= addr'.2 < Ptrofs.modulus ->
     Spl.m.[addr : TRef t] = Some (make_ptr64 addr') ->
     eval_proj Spl Deref (addr, TRef t) (addr', t)
 | Eval_Field :
-  forall (addr addr' : address) (t : type) (tl : list type) (n : nat),
-    eval_proj_tuple Spl n (addr, tl) (addr', t) ->
-    eval_proj Spl (Field n) (addr, TTuple tl) (addr', t)
-with eval_proj_tuple
-       (Spl : PL_state) : nat -> (address * list type) -> (address * type) -> Prop :=
-| ET_Field_Nil :
-  forall (addr : address) (t : type) (tl : list type),
-    eval_proj_tuple Spl 0 (addr, t :: tl) (addr, t)
-| ET_Field_Cons :
-  forall (addr addr' : address) (t t' : type) (tl : list type) (n : nat),
-    eval_proj_tuple Spl n (addr +o sizeof t, tl) (addr', t') ->
-    eval_proj_tuple Spl (S n) (addr, t :: tl) (addr', t').
+  forall (addr : address) (t : type) (tl : list type) (n : nat),
+    nth_error tl n = Some t ->
+    eval_proj Spl (Field n) (addr, TTuple tl) (addr +o pst tl n, t).
 
 Inductive eval_path (Spl : PL_state) : path -> address * type -> address * type -> Prop :=
 | Eval_nil_addr : forall addr, eval_path Spl [] addr addr
@@ -396,29 +419,34 @@ Definition eval_place (Spl : PL_state) (p : place) (addr_t : address * type) : P
 
 Notation "Spl  |-{p}  p =>^{pl} addr_t" := (eval_place Spl p addr_t) (at level 50).
 
+Lemma eval_proj_write_newblock :
+  forall Spl proj addr v t addr_t0 addr_t1,
+    Pos.le (Mem.nextblock (mem Spl)) addr.1 ->
+    eval_proj Spl proj addr_t0 addr_t1 ->
+    eval_proj (Spl.m.[addr <- v : t ]) proj addr_t0 addr_t1. 
+Proof.
+  intros. inversion H0 ; subst.
+  - constructor ; auto.
+    destruct (storebytes_elim (mem (Spl .m.[ addr <- v : t])) addr0.1 addr0.2
+                (make_ptr64 addr') (TRef t0))
+      as [(Hsize & (m' & Hstore & Hstore')) | (? & ?) ] ; admit.
+  - constructor ; assumption.
+Admitted.
+
 Lemma eval_proj_deterministic :
   forall Spl proj addr_t0 addr_t1 addr_t2,
     eval_proj Spl proj addr_t0 addr_t1 ->
     eval_proj Spl proj addr_t0 addr_t2 ->
-    addr_t1 = addr_t2
-with eval_proj_tuple_deterministic :
-  forall Spl n addr_tl addr_t1 addr_t2,
-    eval_proj_tuple Spl n addr_tl addr_t1 ->
-    eval_proj_tuple Spl n addr_tl addr_t2 ->
     addr_t1 = addr_t2.
 Proof.
   intros Spl proj ? ? ? Heval_proj1 Heval_proj2.
-  {
-    induction Heval_proj1 ; subst ; inversion Heval_proj2; subst ; auto.
-    rewrite H0 in H4. injection H4 as Hfst Hsnd _ _ _ _ _ _ _ _ _ _ _ _ _ _ ;
-      intros ; subst ; auto. f_equal ; auto.
-    Transparent Ptrofs.repr. unfold Ptrofs.repr in Hsnd. Opaque Ptrofs.repr.
-    rewrite !Ptrofs.Z_mod_modulus_eq, !Z.mod_small in Hsnd ; try lia.
-    rewrite surjective_pairing with (p := addr'),
-        surjective_pairing with (p := addr'0) ; congruence.
-    eauto.
-  }
-  intros. induction H ; inversion H0 ; subst ; auto.
+  induction Heval_proj1 ; subst ; inversion Heval_proj2; subst ; auto ; try congruence.
+  rewrite H0 in H4. injection H4 as Hfst Hsnd _ _ _ _ _ _ _ _ _ _ _ _ _ _ ;
+    intros ; subst ; auto. f_equal ; auto.
+  Transparent Ptrofs.repr. unfold Ptrofs.repr in Hsnd. Opaque Ptrofs.repr.
+  rewrite !Ptrofs.Z_mod_modulus_eq, !Z.mod_small in Hsnd ; try lia.
+  rewrite surjective_pairing with (p := addr'),
+      surjective_pairing with (p := addr'0) ; congruence.
 Qed.
 
 Lemma eval_path_deterministic :
@@ -443,17 +471,6 @@ Proof.
     (bi & t & Hlu & Heval_path) (bi' & t' & Hlu' & Heval_path').
   rewrite Hlu in Hlu'. injection Hlu' ; intros ; subst.
   eapply eval_path_deterministic ; eauto.
-Qed.
-
-Lemma eval_proj_tuple_pst Spl addr tl t :
-  forall k, List.nth_error tl k = Some t ->
-       eval_proj_tuple Spl k (addr, tl) (addr +o pst tl k, t).
-Proof.
-  generalize dependent addr. induction tl ; intros.
-  - rewrite nth_error_nil in H. discriminate.
-  - destruct k ; cbn in H.
-    * injection H as ->. cbn. rewrite addr_add_offset_0. constructor.
-    * constructor. cbn. rewrite Nat2Z.inj_add, addr_add_offset_assoc. auto.
 Qed.
 
 (** Read in PL state *)
@@ -497,20 +514,26 @@ Inductive eval_tuple : list operand -> PL_state -> list memval -> Prop :=
 .
 
 Reserved Notation "S  |-{rv-pl}  rv =>  r" (at level 60).
-Variant eval_rvalue: rvalue -> PL_state -> list memval -> Prop :=
+Variant eval_rvalue: rvalue -> PL_state -> list memval * PL_state -> Prop :=
 | Eval_use S op bytes
-  (Hop : S |-{op-pl} op => bytes) :
-  S |-{rv-pl} Use op => bytes
+    (Hop : S |-{op-pl} op => bytes) :
+  S |-{rv-pl} Use op => (bytes, S)
 | Eval_bin_op S op_l n_l op_r n_r
     (Hl : S |-{op-pl} op_l => (make_int64 n_l))
     (Hr : S |-{op-pl} op_r => (make_int64 n_r)) :
-    S |-{rv-pl} BinaryOp BAdd op_l op_r => (make_int64 (n_l + n_r))
+    S |-{rv-pl} BinaryOp BAdd op_l op_r => (make_int64 (n_l + n_r), S)
 | Eval_ptr S t p addr
     (Haddr : read_address S p t addr) :
-  S |-{rv-pl} &mut p => (make_ptr64 addr)
+  S |-{rv-pl} &mut p => (make_ptr64 addr, S)
+| Eval_new S S' op t bytes bi
+    (Halloc : alloc S 0 8 = (S', bi))
+    (Hop : S |-{op-pl} op => bytes)
+    (Htype : op_get_type op = t)
+    (Hmem : S' = S.m.[ (bi, 0) <- bytes : t ]) :
+  S |-{rv-pl} new op => (make_ptr64 (bi, 0), S')
 | Eval_tuple S opl bytes
     (Hopl : eval_tuple opl S bytes) :
-  S |-{rv-pl} Tuple opl => bytes
+  S |-{rv-pl} Tuple opl => (bytes, S)
 where "S |-{rv-pl} rv => r" := (eval_rvalue rv S r).
 
 Reserved Notation "S  |-{stmt-pl}  stmt  =>  r , S'" (at level 50).
@@ -524,8 +547,8 @@ Inductive eval_stmt : statement -> flow_token -> PL_state -> PL_state -> Prop :=
 | Eval_seq_panic S0 S1 stmt_l stmt_r
     (eval_stmt_l : S0 |-{stmt-pl} stmt_l => rPanic, S1) :
   S0 |-{stmt-pl} stmt_l ;; stmt_r => rPanic, S1
-| Eval_assign S bytes S' p rv t
-    (eval_rv : S |-{rv-pl} rv => bytes)
-    (Hwrite : write S p t bytes S'):
-  S |-{stmt-pl} ASSIGN p <- rv => rUnit, S'
+| Eval_assign S S' S'' bytes p rv t
+    (eval_rv : S |-{rv-pl} rv => (bytes, S'))
+    (Hwrite : write S' p t bytes S''):
+  S |-{stmt-pl} ASSIGN p <- rv => rUnit, S''
 where "S |-{stmt-pl} stmt => r , S'" := (eval_stmt stmt r S S').
